@@ -60,7 +60,6 @@ def get_currently_playing():
     try:
         data = response.json()
         if response.status_code == 200 and data.get("is_playing"):
-            print("🎵 Currently playing song fetched successfully!")
             return {
                 "song_id": data["item"]["id"],
                 "song_name": data["item"]["name"],
@@ -75,43 +74,46 @@ def get_currently_playing():
     
     return None
 
-def update_previous_song(user_id, song_id, timestamp, progress_ms, duration_ms):
+def update_previous_song(user_id, song_id, stored_timestamp, progress_ms, duration_ms):
     """Finalize and update behavior of the previously played song before switching to a new one."""
     
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
     played = not skipped
 
+    print(f"🔎 DEBUG: Attempting to update user_id={user_id}, song_id={song_id}, stored_timestamp={stored_timestamp}")
+    
     response = supabase_client.table("spotify_listening_history").update({
         "skipped": skipped,
         "duration_listened": progress_ms,
         "played": played
-    }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", timestamp).execute()
+    }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", stored_timestamp).execute()
 
     if response.data:
         print(f"✅ Finalized listening behavior for {song_id} (Skipped: {skipped}, Played: {played})")
     else:
         print(f"❌ Failed to finalize listening behavior: {response}")
 
-def insert_or_update_listening_behavior(user_id, song_id, song_name, artist, timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms):
+def insert_or_update_listening_behavior(user_id, song_id, song_name, artist, stored_timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms):
     """Insert new song if needed, and update behavior of the previous song before switching."""
     
     if previous_song_id and previous_song_id != song_id:
         print("🔄 Updating previous song before switching...")
         update_previous_song(user_id, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms)
-    
+
+    # 🔎 Check if this song is already recorded for this session
     existing_entry = supabase_client.table("spotify_listening_history") \
-        .select("user_id") \
+        .select("timestamp") \
         .eq("user_id", user_id) \
         .eq("song_id", song_id) \
         .execute()
 
-    if not existing_entry.data:
+    if not existing_entry.data:  # 🔹 Insert only if this song isn't in the table yet
         print(f"🆕 Inserting new song {song_name} into listening history.")
 
         response = supabase_client.table("spotify_listening_history").insert({
             "user_id": user_id,
-            "timestamp": timestamp,  
+            "timestamp": stored_timestamp,  # Store original timestamp
             "song_id": song_id,
             "song_name": song_name,
             "artist": artist,
@@ -140,14 +142,20 @@ while True:
         song_id = track_data["song_id"]
         song_name = track_data["song_name"]
         artist = track_data["artist"]
-        timestamp = track_data["timestamp"]
+
+        # 🔹 Use the first timestamp recorded for a song
+        if previous_song_id != song_id:
+            stored_timestamp = track_data["timestamp"]  # New song starts, store this timestamp
+        else:
+            stored_timestamp = previous_timestamp  # Keep the stored timestamp
+
         progress_ms = track_data["progress_ms"]
         duration_ms = track_data["duration_ms"]
 
-        insert_or_update_listening_behavior(user_id, song_id, song_name, artist, timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms)
+        insert_or_update_listening_behavior(user_id, song_id, song_name, artist, stored_timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms)
 
         previous_song_id = song_id
-        previous_timestamp = timestamp
+        previous_timestamp = stored_timestamp  # Keep the first timestamp for each song
         previous_progress_ms = progress_ms
         previous_duration_ms = duration_ms
 
