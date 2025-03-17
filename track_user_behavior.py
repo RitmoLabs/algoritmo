@@ -1,10 +1,10 @@
 import requests
 import os
 import json
+import time
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 from supabase import create_client
-import time
 
 # 🔹 Load environment variables
 load_dotenv()
@@ -45,14 +45,13 @@ def refresh_spotify_access_token():
 refresh_spotify_access_token()
 
 def get_currently_playing():
-    """Fetch the currently playing track from Spotify API. Auto-refresh token if expired."""
+    """Fetch the currently playing track from Spotify API."""
     global SPOTIFY_ACCESS_TOKEN
     
     headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
     response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
-    # 🔹 If token expired, refresh and retry ONCE
-    if response.status_code == 401:
+    if response.status_code == 401:  # Token expired
         print("🔄 Token expired. Refreshing...")
         refresh_spotify_access_token()
         headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
@@ -61,6 +60,7 @@ def get_currently_playing():
     try:
         data = response.json()
         if response.status_code == 200 and data.get("is_playing"):
+            print("🎵 Currently playing song fetched successfully!")
             return {
                 "song_id": data["item"]["id"],
                 "song_name": data["item"]["name"],
@@ -75,58 +75,83 @@ def get_currently_playing():
     
     return None
 
-def update_listening_behavior(user_id, song_id, timestamp, skipped, replayed, duration_listened, played):
-    """Update user listening behavior in 'spotify_listening_history'."""
+def update_previous_song(user_id, song_id, timestamp, progress_ms, duration_ms):
+    """Finalize and update behavior of the previously played song before switching to a new one."""
+    
+    listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
+    skipped = listened_percentage < 50
+    played = not skipped
+
     response = supabase_client.table("spotify_listening_history").update({
         "skipped": skipped,
-        "replayed": replayed,
-        "duration_listened": duration_listened,
+        "duration_listened": progress_ms,
         "played": played
     }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", timestamp).execute()
-    
+
     if response.data:
-        print(f"✅ Updated listening behavior for {song_id}")
+        print(f"✅ Finalized listening behavior for {song_id} (Skipped: {skipped}, Played: {played})")
     else:
-        print(f"❌ Failed to update listening behavior: {response}")
+        print(f"❌ Failed to finalize listening behavior: {response}")
+
+def insert_or_update_listening_behavior(user_id, song_id, song_name, artist, timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms):
+    """Insert new song if needed, and update behavior of the previous song before switching."""
+    
+    if previous_song_id and previous_song_id != song_id:
+        print("🔄 Updating previous song before switching...")
+        update_previous_song(user_id, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms)
+    
+    existing_entry = supabase_client.table("spotify_listening_history") \
+        .select("user_id") \
+        .eq("user_id", user_id) \
+        .eq("song_id", song_id) \
+        .execute()
+
+    if not existing_entry.data:
+        print(f"🆕 Inserting new song {song_name} into listening history.")
+
+        response = supabase_client.table("spotify_listening_history").insert({
+            "user_id": user_id,
+            "timestamp": timestamp,  
+            "song_id": song_id,
+            "song_name": song_name,
+            "artist": artist,
+            "skipped": None,  
+            "replayed": None,
+            "duration_listened": None,
+            "played": None
+        }).execute()
+        
+        if response.data:
+            print(f"✅ Successfully inserted {song_name}.")
+        else:
+            print(f"❌ Failed to insert {song_name}: {response}")
 
 print("🎵 Starting real-time Spotify tracking...")
 previous_song_id = None
+previous_timestamp = None
 previous_progress_ms = 0
+previous_duration_ms = 0
 
 while True:
     track_data = get_currently_playing()
     
     if track_data:
+        user_id = "test_user"
         song_id = track_data["song_id"]
+        song_name = track_data["song_name"]
+        artist = track_data["artist"]
+        timestamp = track_data["timestamp"]
         progress_ms = track_data["progress_ms"]
         duration_ms = track_data["duration_ms"]
-        timestamp = track_data["timestamp"]
-        user_id = "test_user"  
 
-        skipped = False
-        replayed = False
-        played = False
+        insert_or_update_listening_behavior(user_id, song_id, song_name, artist, timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms)
 
-        # 🔹 If a new song starts, update the previous song's behavior
-        if previous_song_id is not None and previous_song_id != song_id:
-            listened_percentage = (previous_progress_ms / duration_ms) * 100 if duration_ms else 0
-            skipped = listened_percentage < 50
-            played = not skipped
-            print(f"🔄 Song changed - Logging previous song behavior (Skipped: {skipped}, Played: {played})")
-            update_listening_behavior(user_id, previous_song_id, timestamp, skipped, replayed, previous_progress_ms, played)
-        
-        # 🔹 Detect if the same song was restarted (Replay detection)
-        elif song_id == previous_song_id and progress_ms < previous_progress_ms:
-            print("🔄 Song restarted - Replay detected!")
-            replayed = True
-            played = True
-            update_listening_behavior(user_id, song_id, timestamp, skipped, replayed, progress_ms, played)
-        
-        # 🔹 Update tracking for next iteration
         previous_song_id = song_id
+        previous_timestamp = timestamp
         previous_progress_ms = progress_ms
+        previous_duration_ms = duration_ms
 
     else:
         print("🚫 No song currently playing.")
     
-    time.sleep(30)  # Wait 30 seconds before checking again
+    time.sleep(30)  # Run every 30 seconds
