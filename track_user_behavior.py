@@ -58,12 +58,8 @@ def get_currently_playing():
         headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
         response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
-    print(f"🔎 DEBUG: Spotify API Response - Status {response.status_code}")
-    
     try:
         data = response.json()
-        print(json.dumps(data, indent=4))  # Print full JSON response for debugging
-
         if response.status_code == 200 and data.get("is_playing"):
             return {
                 "song_id": data["item"]["id"],
@@ -74,24 +70,24 @@ def get_currently_playing():
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "is_playing": data["is_playing"]
             }
-        else:
-            print("🚫 No song detected.")
     except Exception as e:
         print(f"❌ Error parsing JSON response: {e}")
     
     return None
 
-def save_listening_behavior(behavior_data):
-    """Save user listening behavior in 'spotify_listening_history'."""
-    
-    response = supabase_client.table("spotify_listening_history").insert(behavior_data).execute()
+def update_listening_behavior(user_id, song_id, timestamp, skipped, replayed, duration_listened, played):
+    """Update user listening behavior in 'spotify_listening_history'."""
+    response = supabase_client.table("spotify_listening_history").update({
+        "skipped": skipped,
+        "replayed": replayed,
+        "duration_listened": duration_listened,
+        "played": played
+    }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", timestamp).execute()
     
     if response.data:
-        print(f"✅ Listening behavior saved: {behavior_data}")
-        return True
+        print(f"✅ Updated listening behavior for {song_id}")
     else:
-        print(f"❌ Failed to save listening behavior: {response}")
-        return False
+        print(f"❌ Failed to update listening behavior: {response}")
 
 print("🎵 Starting real-time Spotify tracking...")
 previous_song_id = None
@@ -104,35 +100,29 @@ while True:
         song_id = track_data["song_id"]
         progress_ms = track_data["progress_ms"]
         duration_ms = track_data["duration_ms"]
+        timestamp = track_data["timestamp"]
+        user_id = "test_user"  
 
-        # 🔹 If a new song starts, log previous song behavior
+        skipped = False
+        replayed = False
+        played = False
+
+        # 🔹 If a new song starts, update the previous song's behavior
         if previous_song_id is not None and previous_song_id != song_id:
-            if duration_ms and previous_progress_ms > 0:
-                listened_percentage = (previous_progress_ms / duration_ms) * 100
-                skipped = listened_percentage < 50  # Skipped if listened to less than 50%
-            else:
-                skipped = False  # If no valid progress, assume not skipped
-
-            print(f"🔄 Song changed - Logging previous song behavior (Skipped: {skipped})")
-            save_listening_behavior({
-                "song_id": previous_song_id,
-                "skipped": skipped,
-                "replayed": False,
-                "duration_listened": previous_progress_ms
-            })
-
+            listened_percentage = (previous_progress_ms / duration_ms) * 100 if duration_ms else 0
+            skipped = listened_percentage < 50
+            played = not skipped
+            print(f"🔄 Song changed - Logging previous song behavior (Skipped: {skipped}, Played: {played})")
+            update_listening_behavior(user_id, previous_song_id, timestamp, skipped, replayed, previous_progress_ms, played)
+        
         # 🔹 Detect if the same song was restarted (Replay detection)
         elif song_id == previous_song_id and progress_ms < previous_progress_ms:
             print("🔄 Song restarted - Replay detected!")
-
-            save_listening_behavior({
-                "song_id": song_id,
-                "skipped": False,
-                "replayed": True,
-                "duration_listened": progress_ms
-            })
-
-        # 🔹 Update song tracking for next iteration
+            replayed = True
+            played = True
+            update_listening_behavior(user_id, song_id, timestamp, skipped, replayed, progress_ms, played)
+        
+        # 🔹 Update tracking for next iteration
         previous_song_id = song_id
         previous_progress_ms = progress_ms
 
