@@ -74,7 +74,7 @@ def get_currently_playing():
     
     return None
 
-def update_previous_song(user_id, song_id, stored_timestamp, progress_ms, duration_ms, total_listened):
+def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened):
     """Finalize and update behavior of the previously played song before switching to a new one."""
     
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
@@ -82,7 +82,7 @@ def update_previous_song(user_id, song_id, stored_timestamp, progress_ms, durati
     played = not skipped
     replayed = total_listened > duration_ms  # Replayed detection
 
-    print(f"🔎 DEBUG: Updating user_id={user_id}, song_id={song_id}, stored_timestamp={stored_timestamp}")
+    print(f"🔎 DEBUG: Updating user_id={user_id}, song_id={song_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
     print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
 
     response = supabase_client.table("spotify_listening_history").update({
@@ -93,16 +93,16 @@ def update_previous_song(user_id, song_id, stored_timestamp, progress_ms, durati
     }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", stored_timestamp).execute()
 
     if response.data:
-        print(f"✅ Finalized listening behavior for {song_id} (Skipped: {skipped}, Played: {played}, Replayed: {replayed})")
+        print(f"✅ Finalized listening behavior for {song_name} (Skipped: {skipped}, Played: {played}, Replayed: {replayed})")
     else:
         print(f"❌ Failed to finalize listening behavior: {response}")
 
-def insert_or_update_listening_behavior(user_id, song_id, song_name, artist, stored_timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened):
+def insert_or_update_listening_behavior(user_id, song_id, song_name, artist, stored_timestamp, progress_ms, duration_ms, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened):
     """Insert new song if needed, and update behavior of the previous song before switching."""
     
     if previous_song_id and previous_song_id != song_id:
         print("🔄 Updating previous song before switching...")
-        update_previous_song(user_id, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
+        update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
     
     existing_entry = supabase_client.table("spotify_listening_history") \
         .select("timestamp") \
@@ -131,6 +131,7 @@ def insert_or_update_listening_behavior(user_id, song_id, song_name, artist, sto
 
 print("🎵 Starting real-time Spotify tracking...")
 previous_song_id = None
+previous_song_name = None
 previous_timestamp = None
 previous_progress_ms = 0
 previous_duration_ms = 0
@@ -149,9 +150,10 @@ while True:
         duration_ms = track_data["duration_ms"]
         total_listened += 30_000
 
-        insert_or_update_listening_behavior(user_id, song_id, song_name, artist, stored_timestamp, progress_ms, duration_ms, previous_song_id, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
+        insert_or_update_listening_behavior(user_id, song_id, song_name, artist, stored_timestamp, progress_ms, duration_ms, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
 
         previous_song_id = song_id
+        previous_song_name = song_name
         previous_timestamp = stored_timestamp
         previous_progress_ms = progress_ms
         previous_duration_ms = duration_ms
