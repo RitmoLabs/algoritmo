@@ -108,23 +108,32 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
     else:
         print(f"❌ Failed to insert {song_name}: {response}")
 
-def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened):
+def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened, previous_progress_ms):
     """Finalize and update behavior of the previously played song before switching to a new one."""
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
-    replayed = total_listened > duration_ms
-    played = not skipped or replayed  # ✅ Ensure replayed songs are marked as played
-
-    # ✅ temp fix, let's see
     replayed = False  # Default state
+    played = not skipped  # ✅ Played is True unless explicitly skipped
 
-    if skipped:
-        replayed = False  # ✅ If skipped, it cannot be replayed
-        played = False  # ✅ If skipped, it is not played
-    elif previous_progress_ms > (0.9 * duration_ms) and progress_ms < 3000:  
-        replayed = True  # ✅ If the previous song was almost finished and restarted, mark replayed
+    # ✅ Fix: If the song restarted from near-zero after finishing, mark as replayed
+    if previous_progress_ms > (0.9 * duration_ms) and progress_ms < 3000:
+        replayed = True  
+        played = True  # ✅ Ensure "Played" is always True if a song is replayed
+
+    print(f"🔎 DEBUG: Updating user_id={user_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
+    print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
+
+    response = supabase_client.table("spotify_listening_history").update({
+        "skipped": skipped,
+        "duration_listened": total_listened,
+        "played": played,
+        "replayed": replayed
+    }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", stored_timestamp).execute()
+
+    if response.data:
+        print(f"✅ Finalized listening behavior for {song_name} (Skipped: {skipped}, Played: {played}, Replayed: {replayed})")
     else:
-        replayed = False  # ✅ remove from here up if doesn't work
+        print(f"❌ Failed to finalize listening behavior: {response}")
 
     print(f"🔎 DEBUG: Updating user_id={user_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
     print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
