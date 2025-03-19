@@ -51,7 +51,7 @@ def get_currently_playing():
     headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
     response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
-    if response.status_code == 401:  
+    if response.status_code == 401:  # Token expired
         print("🔄 Token expired. Refreshing...")
         refresh_spotify_access_token()
         headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
@@ -87,7 +87,7 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
 
     if existing_entry.data:
         print(f"⏭️ Skipping {song_name}, already exists at {stored_timestamp}.")
-        return  
+        return  # ✅ Prevent duplicate insert
 
     print(f"🆕 Inserting {song_name} into listening history at {stored_timestamp}.")
     
@@ -112,8 +112,12 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
     """Finalize and update behavior of the previously played song before switching to a new one."""
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
-    played = not skipped
     replayed = total_listened > duration_ms
+    played = not skipped or replayed  # ✅ Ensure replayed songs are marked as played
+
+    if skipped:
+        replayed = False  # ✅ If skipped, it cannot be replayed
+        played = False  # ✅ If skipped, it is not played
 
     print(f"🔎 DEBUG: Updating user_id={user_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
     print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
