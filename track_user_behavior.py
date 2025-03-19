@@ -108,32 +108,16 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
     else:
         print(f"❌ Failed to insert {song_name}: {response}")
 
-def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened, previous_progress_ms):
+def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened):
     """Finalize and update behavior of the previously played song before switching to a new one."""
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
-    replayed = False  # Default state
-    played = not skipped  # ✅ Played is True unless explicitly skipped
+    replayed = total_listened > duration_ms
+    played = not skipped or replayed  # ✅ Ensure replayed songs are marked as played
 
-    # ✅ Fix: If the song restarted from near-zero after finishing, mark as replayed
-    if previous_progress_ms > (0.9 * duration_ms) and progress_ms < 3000:
-        replayed = True  
-        played = True  # ✅ Ensure "Played" is always True if a song is replayed
-
-    print(f"🔎 DEBUG: Updating user_id={user_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
-    print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
-
-    response = supabase_client.table("spotify_listening_history").update({
-        "skipped": skipped,
-        "duration_listened": total_listened,
-        "played": played,
-        "replayed": replayed
-    }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", stored_timestamp).execute()
-
-    if response.data:
-        print(f"✅ Finalized listening behavior for {song_name} (Skipped: {skipped}, Played: {played}, Replayed: {replayed})")
-    else:
-        print(f"❌ Failed to finalize listening behavior: {response}")
+    if skipped:
+        replayed = False  # ✅ If skipped, it cannot be replayed
+        played = False  # ✅ If skipped, it is not played
 
     print(f"🔎 DEBUG: Updating user_id={user_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
     print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
@@ -173,7 +157,7 @@ while True:
 
         if previous_song_id and previous_song_id != song_id:
             print("🔄 Updating previous song before switching...")
-            update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened, previous_progress_ms)
+            update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
         
         insert_song(user_id, song_id, song_name, artist, stored_timestamp)
 
