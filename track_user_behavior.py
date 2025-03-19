@@ -173,7 +173,7 @@ while True:
 
         if previous_song_id and previous_song_id != song_id:
             print("🔄 Updating previous song before switching...")
-            update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
+            update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened, previous_progress_ms)
         
         insert_song(user_id, song_id, song_name, artist, stored_timestamp)
 
