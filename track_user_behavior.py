@@ -118,6 +118,10 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
     if skipped:
         replayed = False  # ✅ If skipped, it cannot be replayed
         played = False  # ✅ If skipped, it is not played
+    elif total_listened > duration_ms:  #new logic
+        replayed = True  
+    else:
+        replayed = False  #remove block if doesn't work
 
     print(f"🔎 DEBUG: Updating user_id={user_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
     print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
