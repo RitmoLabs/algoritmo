@@ -158,7 +158,7 @@ while True:
         progress_ms = track_data["progress_ms"]
         duration_ms = track_data["duration_ms"]
         
-        # Check if the same song is replayed (progress_ms reset)
+        # Check if the same song is replayed
         if previous_song_id and previous_song_id == song_id and progress_ms < previous_progress_ms:
             print("🔄 Detected replay of the same song. Updating previous session...")
             update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened, replay_detected=True)
