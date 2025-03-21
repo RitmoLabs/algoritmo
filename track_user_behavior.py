@@ -174,7 +174,7 @@ while True:
             # For the first time or continuing the same session without a reset
             stored_timestamp = previous_timestamp if previous_timestamp else track_data["timestamp"]
         
-        total_listened += 30000  # Increment total listened time by 30 seconds
+        total_listened += 30000  
         
         insert_song(user_id, song_id, song_name, artist, stored_timestamp)
         
