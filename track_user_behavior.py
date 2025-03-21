@@ -113,7 +113,7 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
     """Finalize and update the previous song's session before switching to a new one."""
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
-    # If a replay is detected, mark it explicitly as replayed
+    # If a replay is detected, mark it as replayed
     if replay_detected:
         replayed = True
     else:
