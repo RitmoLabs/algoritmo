@@ -169,7 +169,7 @@ while True:
             print("🔄 Updating previous song before switching...")
             update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
             stored_timestamp = track_data["timestamp"]
-            total_listened = 0  # Reset counter for the new song
+            total_listened = 0  
         else:
             # For the first time or continuing the same session without a reset
             stored_timestamp = previous_timestamp if previous_timestamp else track_data["timestamp"]
