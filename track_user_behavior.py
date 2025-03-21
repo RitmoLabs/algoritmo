@@ -87,7 +87,7 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
 
     if existing_entry.data:
         print(f"⏭️ Skipping {song_name}, already exists at {stored_timestamp}.")
-        return  # ✅ Prevent duplicate insert
+        return  
 
     print(f"🆕 Inserting {song_name} into listening history at {stored_timestamp}.")
     
