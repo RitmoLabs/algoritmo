@@ -113,7 +113,7 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
     replayed = total_listened > duration_ms
-    played = not skipped or replayed  # ✅ Ensure replayed songs are marked as played
+    played = not skipped or replayed  
 
     if skipped:
         replayed = False  # ✅ If skipped, it cannot be replayed
