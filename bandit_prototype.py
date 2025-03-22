@@ -3,7 +3,6 @@ import pandas as pd
 
 np.random.seed(42)
 
-# Number of simulated records
 num_records = 100
 
 # Create a synthetic DataFrame
