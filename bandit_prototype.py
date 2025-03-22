@@ -1,7 +1,6 @@
 import numpy as np
 import pandas as pd
 
-# Seed for reproducibility
 np.random.seed(42)
 
 # Number of simulated records
