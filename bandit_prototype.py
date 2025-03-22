@@ -5,7 +5,6 @@ np.random.seed(42)
 
 num_records = 100
 
-# Create a synthetic DataFrame
 simulated_songs = pd.DataFrame({
     'user_id': np.random.randint(1, 5, num_records),
     'song_id': np.random.randint(1, 20, num_records),
