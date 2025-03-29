@@ -33,3 +33,16 @@ qdrant = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY, prefer_grpc=False)
 data = supabase.table("spotify_listening_history").select("*").execute()
 df = pd.DataFrame(data.data)
 print(f"📊 Pulled {len(df)} listening records from Supabase.")
+
+# --- 2. Train Bayesian Regression ---
+features = ['location_category', 'weather_category', 'time_of_day_category', 'day_of_week_category']
+df = df.dropna(subset=features + ['played'])
+X = df[features]
+y = df['played'].astype(int)
+encoder = OneHotEncoder(handle_unknown='ignore', sparse=False)
+preprocessor = ColumnTransformer([('cat', encoder, features)])
+X_encoded = preprocessor.fit_transform(X)
+model = BayesianRidge()
+model.fit(X_encoded, y)
+feature_names = encoder.get_feature_names_out(features)
+coefs = dict(zip(feature_names, model.coef_))
