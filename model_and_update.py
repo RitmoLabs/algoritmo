@@ -28,3 +28,8 @@ AUDIO_COLLECTION = "audio_vectors"
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 qdrant = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY, prefer_grpc=False)
+
+# --- 1. Pull real listening history ---
+data = supabase.table("spotify_listening_history").select("*").execute()
+df = pd.DataFrame(data.data)
+print(f"📊 Pulled {len(df)} listening records from Supabase.")
