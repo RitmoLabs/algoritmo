@@ -87,3 +87,32 @@ print(f"📝 Embedded lyrics for {len(lyrics_vectors)} songs.")
 qdrant.recreate_collection(LYRICS_COLLECTION, vectors_config=VectorParams(size=VECTOR_DIM_LYRICS, distance=Distance.COSINE))
 qdrant.upsert(collection_name=LYRICS_COLLECTION, points=lyrics_vectors)
 print("🧠 Uploaded lyrics vectors to Qdrant.")
+
+# --- 5. Audio Embeddings using SpotDL ---
+audio_vectors = []
+for _, row in songs_df.iterrows():
+    query = f"{row['song_name']} {row['artist']}"
+    filename = f"temp_audio_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
+
+    try:
+        print(f"🎧 Downloading and embedding audio for: {row['song_name']} - {row['artist']}")
+        subprocess.run(["spotdl", query, "--output", filename], check=True)
+        if os.path.exists(filename):
+            audio, sr = sf.read(filename)
+            vec, _ = openl3.get_audio_embedding(audio, sr, content_type="music", input_repr="mel256", embedding_size=VECTOR_DIM_AUDIO)
+            if len(vec):
+                vec = vec.mean(axis=0).tolist()
+                id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
+                audio_vectors.append(PointStruct(id=id_hash, vector=vec, payload=row.to_dict()))
+    except Exception as e:
+        print(f"❌ Error with {query}: {e}")
+    finally:
+        if os.path.exists(filename):
+            os.remove(filename)
+
+print(f"🔊 Embedded audio for {len(audio_vectors)} songs.")
+qdrant.recreate_collection(AUDIO_COLLECTION, vectors_config=VectorParams(size=VECTOR_DIM_AUDIO, distance=Distance.COSINE))
+qdrant.upsert(collection_name=AUDIO_COLLECTION, points=audio_vectors)
+print("🚀 Uploaded audio vectors to Qdrant.")
+
+print("✅ All done: model trained, weights calculated, embeddings stored in Qdrant.")
