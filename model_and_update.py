@@ -46,3 +46,8 @@ model = BayesianRidge()
 model.fit(X_encoded, y)
 feature_names = encoder.get_feature_names_out(features)
 coefs = dict(zip(feature_names, model.coef_))
+
+print("📈 Trained Bayesian Regression.")
+print("Top feature coefficients:")
+for name, weight in sorted(coefs.items(), key=lambda x: abs(x[1]), reverse=True)[:5]:
+    print(f"  {name}: {weight:.4f}")
