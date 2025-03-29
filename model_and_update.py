@@ -71,3 +71,19 @@ for _, song_row in songs_df.iterrows():
     weights_to_update.append({"song_id": song_row['song_id'], **normalized})
 
 print(f"🎯 Generated context weights for {len(weights_to_update)} individual songs.")
+
+# --- 4. Lyrics Embeddings ---
+model_lyrics = SentenceTransformer("all-mpnet-base-v2")
+lyrics_vectors = []
+for _, row in songs_df.iterrows():
+    lyrics = row.get("lyrics") or ""
+    if not lyrics:
+        continue
+    vec = model_lyrics.encode(lyrics).tolist()
+    id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
+    lyrics_vectors.append(PointStruct(id=id_hash, vector=vec, payload=row.to_dict()))
+
+print(f"📝 Embedded lyrics for {len(lyrics_vectors)} songs.")
+qdrant.recreate_collection(LYRICS_COLLECTION, vectors_config=VectorParams(size=VECTOR_DIM_LYRICS, distance=Distance.COSINE))
+qdrant.upsert(collection_name=LYRICS_COLLECTION, points=lyrics_vectors)
+print("🧠 Uploaded lyrics vectors to Qdrant.")
