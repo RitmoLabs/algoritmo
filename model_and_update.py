@@ -51,3 +51,23 @@ print("📈 Trained Bayesian Regression.")
 print("Top feature coefficients:")
 for name, weight in sorted(coefs.items(), key=lambda x: abs(x[1]), reverse=True)[:5]:
     print(f"  {name}: {weight:.4f}")
+
+# --- 3. Update song weights in the songs table ---
+songs = supabase.table("songs").select("*").execute()
+songs_df = pd.DataFrame(songs.data)
+
+weights_to_update = []
+for _, song_row in songs_df.iterrows():
+    song_plays = df[df['song_id'] == song_row['song_id']]
+    context_score = {key: 0.0 for key in coefs.keys()}
+    for _, row in song_plays.iterrows():
+        weight_boost = 2.0 if row['replayed'] else 1.0
+        for ctx in features:
+            col_key = f"{ctx}_{row[ctx]}"
+            if col_key in coefs:
+                context_score[col_key] += weight_boost * coefs[col_key]
+    total = sum(abs(v) for v in context_score.values()) or 1.0
+    normalized = {k: v / total for k, v in context_score.items()}
+    weights_to_update.append({"song_id": song_row['song_id'], **normalized})
+
+print(f"🎯 Generated context weights for {len(weights_to_update)} individual songs.")
