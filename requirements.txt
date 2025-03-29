@@ -147,3 +147,4 @@ yarl==1.18.3
 yt-dlp==2025.3.27
 ytmusicapi==1.10.2
 zipp==3.21.0
+tensorflow==2.11.0
