@@ -24,7 +24,7 @@ filelock==3.18.0
 flatbuffers==25.2.10
 frozenlist==1.5.0
 fsspec==2025.3.0
-gast==0.6.0
+#gast==0.6.0
 google-pasta==0.2.0
 gotrue==2.12.0
 grpcio==1.71.0
@@ -147,4 +147,4 @@ yarl==1.18.3
 yt-dlp==2025.3.27
 ytmusicapi==1.10.2
 zipp==3.21.0
-tensorflow==2.11.0
+#tensorflow==2.11.0
