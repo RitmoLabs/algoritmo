@@ -5,14 +5,12 @@ scikit-learn
 python-dotenv
 
 # Lyrics embedding
-sentence-transformers==2.6.1
 transformers==4.39.3
-tokenizers==0.18.1
+sentence-transformers==2.6.1
 tf-keras
 
 # Audio embedding
 openl3==0.4.2
-tensorflow==2.11.0
 gast==0.6.0
 soundfile
 librosa
