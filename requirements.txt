@@ -8,6 +8,8 @@ python-dotenv
 transformers==4.39.3
 sentence-transformers==2.6.1
 tf-keras
+bs4
+requests
 
 # Audio embedding
 openl3==0.4.2
