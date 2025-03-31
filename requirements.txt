@@ -10,6 +10,7 @@ sentence-transformers==2.6.1
 tf-keras
 bs4
 requests
+ytmusicapi
 
 # Audio embedding
 openl3==0.4.2
