@@ -12,6 +12,7 @@ import os
 from dotenv import load_dotenv
 import requests
 import subprocess
+import sys
 
 # --- Load Environment Variables ---
 load_dotenv()
@@ -26,6 +27,7 @@ LYRICS_COLLECTION = "lyrics_vectors"
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 qdrant = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY, prefer_grpc=False)
+
 
 def fetch_lyrics_from_genius(title, artist):
     headers = {"Authorization": f"Bearer {GENIUS_API_KEY}"}
@@ -49,17 +51,17 @@ def fetch_lyrics_from_genius(title, artist):
         print(f"Error fetching song page: {html_response.status_code}")
         return ""
     
-    import bs4  # Ensure bs4 is imported
+    import bs4  # Ensure BeautifulSoup is imported
     soup = bs4.BeautifulSoup(html_response.text, "html.parser")
     
-    # Try the older markup
+    # First try: the old markup
     lyrics_div = soup.find("div", class_="lyrics")
     if lyrics_div:
         lyrics = lyrics_div.get_text(separator="\n").strip()
         if lyrics:
             return lyrics
 
-    # Try a more flexible approach for newer markup versions
+    # Second try: the newer markup with flexible matching
     lyrics_containers = soup.find_all("div", class_=lambda value: value and "Lyrics__Container" in value)
     if lyrics_containers:
         lyrics = "\n".join([container.get_text(separator="\n").strip() for container in lyrics_containers])
@@ -69,7 +71,8 @@ def fetch_lyrics_from_genius(title, artist):
     print("Lyrics not found on the Genius page.")
     return ""
 
-# --- 1. Pull real listening history ---
+
+# --- 1. Pull listening history ---
 data = supabase.table("spotify_listening_history").select("*").execute()
 df = pd.DataFrame(data.data)
 print(f"📊 Pulled {len(df)} listening records from Supabase.")
@@ -86,13 +89,11 @@ model = BayesianRidge()
 model.fit(X_encoded, y)
 feature_names = preprocessor.named_transformers_['cat'].get_feature_names_out(features)
 coefs = dict(zip(feature_names, model.coef_))
-
 print("📈 Trained Bayesian Regression.")
-print("Top feature coefficients:")
 for name, weight in sorted(coefs.items(), key=lambda x: abs(x[1]), reverse=True)[:5]:
     print(f"  {name}: {weight:.4f}")
 
-# --- 3. Update song weights in the songs table ---
+# --- 3. Update weights in songs table ---
 songs = supabase.table("songs").select("*").execute()
 songs_df = pd.DataFrame(songs.data)
 
@@ -110,13 +111,13 @@ for _, song_row in songs_df.iterrows():
     normalized = {k: v / total for k, v in context_score.items()}
     weights_to_update.append({"song_id": song_row['song_id'], **normalized})
 
-print(f"🎯 Generated context weights for {len(weights_to_update)} individual songs.")
+print(f"🎯 Generated context weights for {len(weights_to_update)} songs.")
 
-# --- 4. Lyrics Embeddings ---
+# --- 4. Embed Lyrics & Upload to Qdrant ---
 model_lyrics = SentenceTransformer("all-mpnet-base-v2")
 lyrics_vectors = []
 for _, row in songs_df.iterrows():
-    print(f"🔍 Searching lyrics for: {row['song_name']} by {row['artist']}")
+    print(f"🔍 Getting lyrics: {row['song_name']} - {row['artist']}")
     title = row['song_name'].split("(")[0].strip()
     artist = row['artist'].split(",")[0].strip()
     lyrics = fetch_lyrics_from_genius(title, artist)
@@ -126,22 +127,23 @@ for _, row in songs_df.iterrows():
     id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
     lyrics_vectors.append(PointStruct(id=id_hash, vector=vec, payload=row.to_dict()))
 
-print(f"📝 Embedded lyrics for {len(lyrics_vectors)} songs.")
-
-if not qdrant.collection_exists(collection_name=LYRICS_COLLECTION):
-    qdrant.create_collection(collection_name=LYRICS_COLLECTION, vectors_config=VectorParams(size=VECTOR_DIM_LYRICS, distance=Distance.COSINE))
+if not qdrant.collection_exists(LYRICS_COLLECTION):
+    qdrant.create_collection(LYRICS_COLLECTION, vectors_config=VectorParams(size=VECTOR_DIM_LYRICS, distance=Distance.COSINE))
 if lyrics_vectors:
     qdrant.upsert(collection_name=LYRICS_COLLECTION, points=lyrics_vectors)
-    print("🧠 Uploaded lyrics vectors to Qdrant.")
+    print(f"🧠 Uploaded {len(lyrics_vectors)} lyrics vectors to Qdrant.")
 else:
     print("⚠️ No lyrics vectors to upload.")
 
-# --- 5. Trigger Docker Audio Embedding ---
-print("🐳 Launching Docker container for audio embedding...")
-try:
-    subprocess.run(["docker", "run", "--env-file", ".env", "audio-embedder"], check=True)
-    print("✅ Audio vectors embedded and pushed to Qdrant.")
-except subprocess.CalledProcessError as e:
-    print(f"❌ Docker audio embedding failed: {e}")
+# --- 5. Trigger Docker for audio (if local only) ---
+if not os.environ.get("DOCKER_MODE"):
+    print("🐳 Launching Docker container for audio embedding...")
+    try:
+        subprocess.run(["docker", "run", "--env-file", ".env", "audio-embedder"], check=True)
+        print("✅ Audio vectors embedded and pushed to Qdrant.")
+    except subprocess.CalledProcessError as e:
+        print(f"❌ Docker audio embedding failed: {e}")
+else:
+    print("🔁 Skipping Docker trigger: Running inside container.")
 
-print("✅ All done: model trained, weights calculated, and all embeddings stored in Qdrant.")
+print("✅ Done! All vectors embedded and stored.")
