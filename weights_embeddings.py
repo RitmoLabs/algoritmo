@@ -91,7 +91,7 @@ print("Top feature coefficients:")
 for name, weight in sorted(coefs.items(), key=lambda x: abs(x[1]), reverse=True)[:5]:
     print(f"  {name}: {weight:.4f}")
 
-# --- 3. Update song weights in the songs table --
+# --- 3. Update song weights in the songs table ---
 songs = supabase.table("songs").select("*").execute()
 songs_df = pd.DataFrame(songs.data)
 
