@@ -111,7 +111,7 @@ for _, song_row in songs_df.iterrows():
 
 print(f"🎯 Generated context weights for {len(weights_to_update)} individual songs.")
 
-# --- 4. Lyrics Embeddings ---
+# --- 4. Lyrics Embeddings -
 model_lyrics = SentenceTransformer("all-mpnet-base-v2")
 lyrics_vectors = []
 for _, row in songs_df.iterrows():
