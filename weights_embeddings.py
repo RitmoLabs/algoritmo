@@ -131,6 +131,6 @@ if not qdrant.collection_exists(collection_name=LYRICS_COLLECTION):
     qdrant.create_collection(collection_name=LYRICS_COLLECTION, vectors_config=VectorParams(size=VECTOR_DIM_LYRICS, distance=Distance.COSINE))
 if lyrics_vectors:
     qdrant.upsert(collection_name=LYRICS_COLLECTION, points=lyrics_vectors)
-    print("🧠 Uploaded lyrics vectors to Qdrant.")
+    print("Uploaded lyrics vectors to Qdrant.")
 else:
     print("⚠️ No lyrics vectors to upload.")
