@@ -59,17 +59,22 @@ def fetch_lyrics_from_genius(title, artist):
         lyrics = "\n".join([container.get_text(separator="\n").strip() for container in lyrics_containers])
         if lyrics:
             return lyrics
-    print("Lyrics not found on the Genius page.")
+    print("Lyrics not found on the Genius page for:", title, "by", artist)
     return ""
+
+# --- Helper to compute replay boost using solely the boolean "replayed" field ---
+def get_weight_boost(row):
+    return 2.0 if row.get('replayed', False) else 1.0
 
 # --- 1. Retrieve listening history from Supabase ---
 listening_data = supabase.table("spotify_listening_history").select("*").execute()
 df = pd.DataFrame(listening_data.data)
 print(f"Retrieved {len(df)} listening records from Supabase.")
 
-# --- 2. Train Bayesian Regression to calculate weights ---
+# --- Assume that every record has a valid day_of_week_category and the other features.
 features = ['location_category', 'weather_category', 'time_of_day_category', 'day_of_week_category']
-df = df.dropna(subset=features + ['played'])
+
+# --- 2. Train Bayesian Regression to calculate weights ---
 X = df[features]
 y = df['played'].astype(int)
 encoder = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
@@ -121,29 +126,30 @@ weights_to_update = []
 for _, song_row in songs_df.iterrows():
     # Get all play records for the song
     song_plays = df[df['song_id'] == song_row['song_id']]
-    # Total frequency (sum of weight boosts)
-    total_frequency = song_plays.apply(lambda row: 2.0 if row.get('replayed', False) else 1.0, axis=1).sum()
-    # Initialize context scores for each one-hot feature
-    context_score = {key: 0.0 for key in coefs.keys()}
-    for _, row in song_plays.iterrows():
-        weight_boost = 2.0 if row.get('replayed', False) else 1.0
-        for ctx in features:
-            col_key = f"{ctx}_{row[ctx]}"
-            if col_key in coefs:
-                context_score[col_key] += weight_boost * coefs[col_key]
-    # Instead of normalizing to 1, normalize and then multiply by total frequency
-    total_abs = sum(abs(v) for v in context_score.values()) or 1.0
-    adjusted_weights = {k: (v / total_abs) * total_frequency for k, v in context_score.items()}
-    
-    # Map the adjusted weights to the expected column names
-    update_payload = {}
-    for key, value in adjusted_weights.items():
-        if key in weight_mapping:
-            update_payload[weight_mapping[key]] = value
-    if update_payload:
-        supabase.table("songs").update(update_payload).eq("song_id", song_row['song_id']).execute()
-        # Save for later merging into Qdrant payload
-        weights_to_update.append({"song_id": song_row['song_id'], **update_payload})
+    if song_plays.empty:
+        # No listening data: update with 0.0 for each context.
+        update_payload = {mapped_col: 0.0 for mapped_col in weight_mapping.values()}
+    else:
+        # Total frequency is the sum of replay boosts across all records
+        total_frequency = song_plays.apply(get_weight_boost, axis=1).sum()
+        # Initialize context scores for each one-hot feature
+        context_score = {key: 0.0 for key in coefs.keys()}
+        for _, row in song_plays.iterrows():
+            boost = get_weight_boost(row)
+            for ctx in features:
+                col_key = f"{ctx}_{row[ctx]}"
+                if col_key in coefs:
+                    context_score[col_key] += boost * coefs[col_key]
+        total_abs = sum(abs(v) for v in context_score.values()) or 1.0
+        adjusted_weights = {k: (v / total_abs) * total_frequency for k, v in context_score.items()}
+        
+        update_payload = {}
+        for key, value in adjusted_weights.items():
+            if key in weight_mapping:
+                update_payload[weight_mapping[key]] = value
+
+    supabase.table("songs").update(update_payload).eq("song_id", song_row['song_id']).execute()
+    weights_to_update.append({"song_id": song_row['song_id'], **update_payload})
 
 print(f"Updated weights for {len(weights_to_update)} songs in Supabase.")
 
@@ -152,20 +158,20 @@ model_lyrics = SentenceTransformer("all-mpnet-base-v2")
 lyrics_vectors = []
 
 for _, row in songs_df.iterrows():
-    print(f"Fetching lyrics for: {row['song_name']} by {row['artist']}")
     title = row['song_name'].split("(")[0].strip()
     artist = row['artist'].split(",")[0].strip()
+    print(f"Fetching lyrics for: {title} by {artist}")
     lyrics = fetch_lyrics_from_genius(title, artist)
     if not lyrics:
-        continue
+        print(f"DEBUG: No lyrics found for {title} by {artist}.")
     vec = model_lyrics.encode(lyrics).tolist()
     id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
-    # Merge song metadata with updated weights (if available)
     payload = row.to_dict()
     for update in weights_to_update:
         if update['song_id'] == row['song_id']:
             payload.update(update)
             break
+    payload['lyrics'] = lyrics  # This will be empty if not found
     lyrics_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
 
 print(f"Generated lyrics embeddings for {len(lyrics_vectors)} songs.")
