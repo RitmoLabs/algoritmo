@@ -62,19 +62,36 @@ def fetch_lyrics_from_genius(title, artist):
     print("Lyrics not found on the Genius page for:", title, "by", artist)
     return ""
 
-# --- Helper to compute replay boost using solely the boolean "replayed" field ---
+# --- Helper: compute replay boost using the boolean "replayed" field ---
 def get_weight_boost(row):
     return 2.0 if row.get('replayed', False) else 1.0
+
+# --- Helper: convert numeric day to lowercase day name ---
+def convert_day(val):
+    try:
+        day_int = int(val)
+        day_mapping = {0: "sunday", 1: "monday", 2: "tuesday", 3: "wednesday", 4: "thursday", 5: "friday", 6: "saturday"}
+        return day_mapping.get(day_int, val)
+    except:
+        return val
 
 # --- 1. Retrieve listening history from Supabase ---
 listening_data = supabase.table("spotify_listening_history").select("*").execute()
 df = pd.DataFrame(listening_data.data)
 print(f"Retrieved {len(df)} listening records from Supabase.")
 
-# --- Assume that every record has a valid day_of_week_category and the other features.
+# --- Drop rows with missing context or played value ---
 features = ['location_category', 'weather_category', 'time_of_day_category', 'day_of_week_category']
+df = df.dropna(subset=features + ['played'])
 
-# --- 2. Train Bayesian Regression to calculate weights ---
+# --- Standardize case for certain features ---
+for col in ['location_category', 'weather_category', 'time_of_day_category']:
+    df[col] = df[col].str.lower().str.strip()
+
+# --- Convert day_of_week_category to day name ---
+df["day_of_week_category"] = df["day_of_week_category"].apply(convert_day)
+
+# --- 2. Train Bayesian Regression to calculate context coefficients ---
 X = df[features]
 y = df['played'].astype(int)
 encoder = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
@@ -91,7 +108,7 @@ for name, weight in sorted(coefs.items(), key=lambda x: abs(x[1]), reverse=True)
     print(f"  {name}: {weight:.4f}")
 
 # --- Complete weight mapping ---
-# Mapping one-hot encoded keys to songs table weight columns
+# For day_of_week_category, mapping keys use the converted lowercase day names.
 weight_mapping = {
     # location_category mapping
     "location_category_home": "home_weight",
@@ -118,31 +135,32 @@ weight_mapping = {
     "day_of_week_category_sunday": "u_weight"
 }
 
-# --- 3. Update song weights in Supabase (with frequency adjustment) ---
+# --- 3. Update song weights in Supabase (frequency adjustment using played records only) ---
 songs_data = supabase.table("songs").select("*").execute()
 songs_df = pd.DataFrame(songs_data.data)
 weights_to_update = []
 
 for _, song_row in songs_df.iterrows():
-    # Get all play records for the song
-    song_plays = df[df['song_id'] == song_row['song_id']]
+    # Use only records where played is True
+    song_plays = df[(df['song_id'] == song_row['song_id']) & (df['played'] == True)]
     if song_plays.empty:
-        # No listening data: update with 0.0 for each context.
         update_payload = {mapped_col: 0.0 for mapped_col in weight_mapping.values()}
     else:
-        # Total frequency is the sum of replay boosts across all records
         total_frequency = song_plays.apply(get_weight_boost, axis=1).sum()
-        # Initialize context scores for each one-hot feature
         context_score = {key: 0.0 for key in coefs.keys()}
         for _, row in song_plays.iterrows():
             boost = get_weight_boost(row)
             for ctx in features:
-                col_key = f"{ctx}_{row[ctx]}"
+                # For day_of_week_category, use the already-converted value.
+                if ctx == "day_of_week_category":
+                    key_value = row[ctx]
+                else:
+                    key_value = str(row[ctx]).lower().strip()
+                col_key = f"{ctx}_{key_value}"
                 if col_key in coefs:
                     context_score[col_key] += boost * coefs[col_key]
         total_abs = sum(abs(v) for v in context_score.values()) or 1.0
         adjusted_weights = {k: (v / total_abs) * total_frequency for k, v in context_score.items()}
-        
         update_payload = {}
         for key, value in adjusted_weights.items():
             if key in weight_mapping:
@@ -171,7 +189,7 @@ for _, row in songs_df.iterrows():
         if update['song_id'] == row['song_id']:
             payload.update(update)
             break
-    payload['lyrics'] = lyrics  # This will be empty if not found
+    payload['lyrics'] = lyrics
     lyrics_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
 
 print(f"Generated lyrics embeddings for {len(lyrics_vectors)} songs.")
