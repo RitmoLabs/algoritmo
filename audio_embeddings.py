@@ -30,6 +30,7 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
+# For debugging, process only the first song.
 for idx, row in songs_df.iterrows():
     filename = None
     try:
@@ -39,9 +40,31 @@ for idx, row in songs_df.iterrows():
         print(f"Downloading audio: {query}")
         subprocess.run(["spotdl", query, "--output", filename], check=True)
         if os.path.exists(filename):
-            print(f"File downloaded: {filename}")
-            audio, sr = sf.read(filename)
-            print(f"File read. Sample rate: {sr}. Running OpenL3...")
+            # Debug: check if the output is a file or directory.
+            if os.path.isdir(filename):
+                print(f"Output is a directory: {filename}")
+                contents = os.listdir(filename)
+                print("Directory contents:", contents)
+                # Look for an mp3 file inside the directory.
+                mp3_files = [os.path.join(filename, f) for f in contents if f.lower().endswith('.mp3')]
+                if mp3_files:
+                    chosen_file = mp3_files[0]
+                    print(f"Using mp3 file inside directory: {chosen_file}")
+                    filename = chosen_file
+                else:
+                    print("No mp3 files found in directory.")
+                    raise Exception("No mp3 file in directory output.")
+            else:
+                print(f"File downloaded: {filename}")
+            
+            # Try reading the audio file.
+            try:
+                audio, sr = sf.read(filename)
+                print(f"File read. Sample rate: {sr}. Running OpenL3...")
+            except Exception as read_err:
+                print(f"Error reading {filename}: {read_err}")
+                raise read_err
+            
             vec, _ = openl3.get_audio_embedding(
                 audio,
                 sr,
@@ -64,11 +87,15 @@ for idx, row in songs_df.iterrows():
     finally:
         if filename and os.path.exists(filename):
             try:
-                os.remove(filename)
-                print(f"Deleted file: {filename}")
-            except IsADirectoryError:
-                shutil.rmtree(filename)
-                print(f"Deleted directory: {filename}")
+                if os.path.isfile(filename):
+                    os.remove(filename)
+                    print(f"Deleted file: {filename}")
+                elif os.path.isdir(filename):
+                    shutil.rmtree(filename)
+                    print(f"Deleted directory: {filename}")
+                else:
+                    os.unlink(filename)
+                    print(f"Unlinked special file: {filename}")
             except Exception as ex:
                 print(f"Error cleaning up {filename}: {ex}")
 
