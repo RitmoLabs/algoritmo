@@ -41,85 +41,57 @@ except Exception as e:
 
 audio_vectors = []
 
+# --- Refresh existing IDs as strings to catch any type mismatch ---
+existing_ids = set(str(point.id) for point in qdrant.scroll(
+    collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False
+).points)
+print(f"🧠 Found {len(existing_ids)} existing audio vectors in Qdrant.")
+
 # --- Process each song; skip if already processed ---
 for idx, row in songs_df.iterrows():
     try:
+        song_id = row["song_id"]
         query = f"{row['song_name']} {row['artist']}"
-        id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
+        id_hash = str(int(hashlib.sha1(song_id.encode()).hexdigest(), 16) % (10 ** 8))
+
         if id_hash in existing_ids:
-            print(f"[{idx+1}/{len(songs_df)}] Skipping (already processed): {row['song_name']} by {row['artist']}")
+            print(f"[{idx+1}/{len(songs_df)}] ⏩ Skipping (already in Qdrant): {query}")
             continue
 
-        print(f"[{idx+1}/{len(songs_df)}] Processing: {row['song_name']} by {row['artist']}")
+        print(f"[{idx+1}/{len(songs_df)}] 🎧 Embedding audio: {query}")
         filename = f"temp_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
-        print(f"Downloading audio: {query}")
+
         subprocess.run(["spotdl", query, "--output", filename], check=True)
+
         if os.path.exists(filename):
-            # Check if the output is a directory and handle it.
             if os.path.isdir(filename):
-                print(f"Output is a directory: {filename}")
-                contents = os.listdir(filename)
-                print("Directory contents:", contents)
-                mp3_files = [os.path.join(filename, f) for f in contents if f.lower().endswith('.mp3')]
+                mp3_files = [os.path.join(filename, f) for f in os.listdir(filename) if f.lower().endswith(".mp3")]
                 if mp3_files:
-                    chosen_file = mp3_files[0]
-                    print(f"Using mp3 file inside directory: {chosen_file}")
-                    filename = chosen_file
+                    filename = mp3_files[0]
                 else:
-                    print("No mp3 files found in directory.")
-                    raise Exception("No mp3 file in directory output.")
-            else:
-                print(f"File downloaded: {filename}")
-            
-            try:
-                audio, sr = sf.read(filename)
-                print(f"File read. Sample rate: {sr}. Running OpenL3...")
-            except Exception as read_err:
-                print(f"Error reading {filename}: {read_err}")
-                raise read_err
-            
-            vec, _ = openl3.get_audio_embedding(
-                audio,
-                sr,
-                content_type="music",
-                input_repr="mel256",
-                embedding_size=VECTOR_DIM_AUDIO
-            )
-            print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
+                    raise Exception("No mp3 file found in SpotDL directory output.")
+
+            audio, sr = sf.read(filename)
+            vec, _ = openl3.get_audio_embedding(audio, sr, content_type="music", input_repr="mel256", embedding_size=VECTOR_DIM_AUDIO)
+
             if vec is not None and len(vec):
                 vec = vec.mean(axis=0).tolist()
                 payload = row.to_dict()
-                audio_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
+                audio_vectors.append(PointStruct(id=int(id_hash), vector=vec, payload=payload))
+                print(f"✅ Embedded and stored: {query}")
             else:
-                print("No embeddings returned.")
+                print(f"❌ No embeddings for: {query}")
         else:
-            print("Audio file not found after download.")
+            print(f"❌ Audio file not found after download: {filename}")
+
     except Exception as e:
-        print(f"Error with {query}: {e}")
+        print(f"🚨 Error with {query}: {e}")
     finally:
-        if 'filename' in locals() and filename and os.path.exists(filename):
+        if 'filename' in locals() and filename:
             try:
                 if os.path.isfile(filename):
                     os.remove(filename)
-                    print(f"Deleted file: {filename}")
                 elif os.path.isdir(filename):
                     shutil.rmtree(filename)
-                    print(f"Deleted directory: {filename}")
-                else:
-                    os.unlink(filename)
-                    print(f"Unlinked special file: {filename}")
             except Exception as ex:
-                print(f"Error cleaning up {filename}: {ex}")
-
-print(f"Generated audio embeddings for {len(audio_vectors)} songs.")
-
-if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
-    qdrant.create_collection(
-        collection_name=AUDIO_COLLECTION,
-        vectors_config=VectorParams(size=VECTOR_DIM_AUDIO, distance=Distance.COSINE)
-    )
-if audio_vectors:
-    qdrant.upsert(collection_name=AUDIO_COLLECTION, points=audio_vectors)
-    print("Uploaded audio embeddings to Qdrant.")
-else:
-    print("No audio embeddings to upload.")
+                print(f"⚠️ Cleanup error: {filename} -> {ex}")
