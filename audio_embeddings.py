@@ -42,7 +42,7 @@ except Exception as e:
 audio_vectors = []
 
 # --- Process each song; skip if already processed ---
-for idx, row in songs_df.head(1).iterrows():
+for idx, row in songs_df.iterrows():
     try:
         query = f"{row['song_name']} {row['artist']}"
         id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
