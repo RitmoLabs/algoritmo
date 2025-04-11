@@ -32,8 +32,8 @@ print("Starting audio embeddings process...")
 existing_ids = set()
 try:
     # Increase the limit if you expect more than 1000 songs
-    scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
-    for point in scroll_resp.points:
+    scroll_points, _ = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
+    for point in scroll_points:
         existing_ids.add(point.id)
     print(f"Found {len(existing_ids)} existing audio embeddings in Qdrant.")
 except Exception as e:
@@ -42,9 +42,12 @@ except Exception as e:
 audio_vectors = []
 
 # --- Refresh existing IDs as strings to catch any type mismatch ---
-existing_ids = set(str(point.id) for point in qdrant.scroll(
-    collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False
-).points)
+scroll_result, _ = qdrant.scroll(
+    collection_name=AUDIO_COLLECTION,
+    limit=1000,
+    with_payload=False
+)
+existing_ids = set(str(point.id) for point in scroll_result)
 print(f"🧠 Found {len(existing_ids)} existing audio vectors in Qdrant.")
 
 # --- Process each song; skip if already processed ---
