@@ -30,64 +30,64 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# Process all songs.
+# Process each song.
 for idx, row in songs_df.iterrows():
     filename = None
     try:
         query = f"{row['song_name']} {row['artist']}"
         print(f"[{idx+1}/{len(songs_df)}] Processing: {row['song_name']} by {row['artist']}")
-        # Create a temporary filename based on the query.
         filename = f"temp_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
         print(f"Downloading audio: {query}")
-        subprocess.run(["spotdl", query, "--output", filename], check=True)
-        if os.path.exists(filename):
-            # Check if the output is a file or a directory.
-            if os.path.isdir(filename):
-                print(f"Output is a directory: {filename}")
-                contents = os.listdir(filename)
-                print("Directory contents:", contents)
-                # Look for an mp3 file inside the directory.
-                mp3_files = [os.path.join(filename, f) for f in contents if f.lower().endswith('.mp3')]
-                if mp3_files:
-                    chosen_file = mp3_files[0]
-                    print(f"Using mp3 file inside directory: {chosen_file}")
-                    filename = chosen_file
-                else:
-                    print("No mp3 files found in directory.")
-                    raise Exception("No mp3 file in directory output.")
+
+        # Add timeout if needed (e.g., timeout=300)
+        subprocess.run(["spotdl", query, "--output", filename], check=True, timeout=300)
+
+        if not os.path.exists(filename):
+            raise Exception("Audio file not found after download.")
+
+        # If output is a directory, try to pick an mp3 file from inside.
+        if os.path.isdir(filename):
+            print(f"Output is a directory: {filename}")
+            contents = os.listdir(filename)
+            print("Directory contents:", contents)
+            mp3_files = [os.path.join(filename, f) for f in contents if f.lower().endswith('.mp3')]
+            if mp3_files:
+                chosen_file = mp3_files[0]
+                print(f"Using mp3 file inside directory: {chosen_file}")
+                filename = chosen_file
             else:
-                print(f"File downloaded: {filename}")
-            
-            # Try to read the audio file.
-            try:
-                audio, sr = sf.read(filename)
-                print(f"File read. Sample rate: {sr}. Running OpenL3...")
-            except Exception as read_err:
-                print(f"Error reading {filename}: {read_err}")
-                raise read_err
-            
-            vec, _ = openl3.get_audio_embedding(
-                audio,
-                sr,
-                content_type="music",
-                input_repr="mel256",
-                embedding_size=VECTOR_DIM_AUDIO
-            )
-            print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
-            if vec is not None and len(vec):
-                vec = vec.mean(axis=0).tolist()
-                id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
-                payload = row.to_dict()
-                audio_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
-                print(f"✅ Embedded: {row['song_name']} by {row['artist']}")
-            else:
-                print("No embeddings returned.")
+                raise Exception("No mp3 file in directory output.")
         else:
-            print("Audio file not found after download.")
+            print(f"File downloaded: {filename}")
+
+        try:
+            audio, sr = sf.read(filename)
+            print(f"File read. Sample rate: {sr}. Running OpenL3...")
+        except Exception as read_err:
+            raise Exception(f"Error reading {filename}: {read_err}")
+
+        vec, _ = openl3.get_audio_embedding(
+            audio,
+            sr,
+            content_type="music",
+            input_repr="mel256",
+            embedding_size=VECTOR_DIM_AUDIO
+        )
+        print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
+        if vec is None or not len(vec):
+            raise Exception("No embeddings returned.")
+
+        vec = vec.mean(axis=0).tolist()
+        id_hash = int(hashlib.sha1(str(row['song_id']).strip().encode()).hexdigest(), 16) % (10 ** 8)
+        payload = row.to_dict()
+        audio_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
+        print(f"✅ Embedded: {row['song_name']} by {row['artist']}")
     except Exception as e:
+        # Log the error and skip to the next song.
         print(f"Error with {query}: {e}")
-        continue  # Skip this song and continue with the next one.
+        continue
     finally:
+        # Always attempt to clean up the temporary file/directory.
         if filename and os.path.exists(filename):
             try:
                 if os.path.isfile(filename):
