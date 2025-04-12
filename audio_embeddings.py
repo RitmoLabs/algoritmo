@@ -9,7 +9,6 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from supabase import create_client, Client
 from dotenv import load_dotenv
-import sys
 
 # --- Load environment variables ---
 load_dotenv()
@@ -31,28 +30,23 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# Process each song.
+# Process all songs.
 for idx, row in songs_df.iterrows():
     filename = None
     try:
         query = f"{row['song_name']} {row['artist']}"
         print(f"[{idx+1}/{len(songs_df)}] Processing: {row['song_name']} by {row['artist']}")
+        # Create a temporary filename based on the query.
         filename = f"temp_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
         print(f"Downloading audio: {query}")
-
-        try:
-            # Add a timeout (in seconds) to avoid hanging
-            subprocess.run(["spotdl", query, "--output", filename], check=True, timeout=300)
-        except subprocess.TimeoutExpired:
-            print(f"Timeout expired for {query}. Skipping this song.")
-            continue
-
+        subprocess.run(["spotdl", query, "--output", filename], check=True)
         if os.path.exists(filename):
-            # If spotdl created a directory instead of a file, try to find an mp3 file inside.
+            # Check if the output is a file or a directory.
             if os.path.isdir(filename):
                 print(f"Output is a directory: {filename}")
                 contents = os.listdir(filename)
                 print("Directory contents:", contents)
+                # Look for an mp3 file inside the directory.
                 mp3_files = [os.path.join(filename, f) for f in contents if f.lower().endswith('.mp3')]
                 if mp3_files:
                     chosen_file = mp3_files[0]
@@ -63,14 +57,15 @@ for idx, row in songs_df.iterrows():
                     raise Exception("No mp3 file in directory output.")
             else:
                 print(f"File downloaded: {filename}")
-
+            
+            # Try to read the audio file.
             try:
                 audio, sr = sf.read(filename)
                 print(f"File read. Sample rate: {sr}. Running OpenL3...")
             except Exception as read_err:
                 print(f"Error reading {filename}: {read_err}")
                 raise read_err
-
+            
             vec, _ = openl3.get_audio_embedding(
                 audio,
                 sr,
@@ -84,12 +79,14 @@ for idx, row in songs_df.iterrows():
                 id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
                 payload = row.to_dict()
                 audio_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
+                print(f"✅ Embedded: {row['song_name']} by {row['artist']}")
             else:
                 print("No embeddings returned.")
         else:
             print("Audio file not found after download.")
     except Exception as e:
         print(f"Error with {query}: {e}")
+        continue  # Skip this song and continue with the next one.
     finally:
         if filename and os.path.exists(filename):
             try:
