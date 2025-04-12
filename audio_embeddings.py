@@ -23,29 +23,6 @@ VECTOR_DIM_AUDIO = 512
 qdrant = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY, prefer_grpc=False)
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- Ensure Qdrant collection exists ---
-if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
-    print(f"Collection {AUDIO_COLLECTION} does not exist. Creating new collection.")
-    qdrant.create_collection(
-        collection_name=AUDIO_COLLECTION,
-        vectors_config=VectorParams(size=VECTOR_DIM_AUDIO, distance=Distance.COSINE)
-    )
-
-# --- Retrieve existing song IDs from Qdrant ---
-existing_ids = set()
-try:
-    scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
-    for point in scroll_resp.points:
-        try:
-            # We assume our existing IDs are stored as integers.
-            existing_ids.add(int(point.id))
-        except Exception:
-            existing_ids.add(point.id)
-    print(f"Found {len(existing_ids)} existing audio embeddings in Qdrant.")
-    print("Existing IDs:", existing_ids)
-except Exception as e:
-    print("Error fetching existing points from Qdrant:", e)
-
 # --- Retrieve song metadata from Supabase ---
 songs_data = supabase.table("songs").select("*").execute()
 songs_df = pd.DataFrame(songs_data.data)
@@ -53,67 +30,60 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# Process each song.
+# Process all songs.
 for idx, row in songs_df.iterrows():
     filename = None
     try:
-        # Compute unique key using the song_id.
-        unique_key = str(row['song_id']).strip()
-        id_hash = int(hashlib.sha1(unique_key.encode('utf-8')).hexdigest(), 16) % (10 ** 8)
-        # Debug: print the computed unique key and id_hash.
-        print(f"[{idx+1}/{len(songs_df)}] Unique key: '{unique_key}', computed id_hash: {id_hash}")
-        if id_hash in existing_ids:
-            print(f"Skipping (already processed): {row['song_name']} by {row['artist']} (id_hash: {id_hash})")
-            continue
-
         query = f"{row['song_name']} {row['artist']}"
-        print(f"Processing: {row['song_name']} by {row['artist']}")
+        print(f"[{idx+1}/{len(songs_df)}] Processing: {row['song_name']} by {row['artist']}")
         filename = f"temp_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
         print(f"Downloading audio: {query}")
-        subprocess.run(["spotdl", query, "--output", filename], check=True, timeout=300)
-
-        if not os.path.exists(filename):
-            raise Exception("Audio file not found after download.")
-
-        if os.path.isdir(filename):
-            print(f"Output is a directory: {filename}")
-            contents = os.listdir(filename)
-            print("Directory contents:", contents)
-            mp3_files = [os.path.join(filename, f) for f in contents if f.lower().endswith('.mp3')]
-            if mp3_files:
-                chosen_file = mp3_files[0]
-                print(f"Using mp3 file inside directory: {chosen_file}")
-                filename = chosen_file
+        subprocess.run(["spotdl", query, "--output", filename], check=True)
+        if os.path.exists(filename):
+            # Debug: check if the output is a file or directory.
+            if os.path.isdir(filename):
+                print(f"Output is a directory: {filename}")
+                contents = os.listdir(filename)
+                print("Directory contents:", contents)
+                # Look for an mp3 file inside the directory.
+                mp3_files = [os.path.join(filename, f) for f in contents if f.lower().endswith('.mp3')]
+                if mp3_files:
+                    chosen_file = mp3_files[0]
+                    print(f"Using mp3 file inside directory: {chosen_file}")
+                    filename = chosen_file
+                else:
+                    print("No mp3 files found in directory.")
+                    raise Exception("No mp3 file in directory output.")
             else:
-                raise Exception("No mp3 file in directory output.")
+                print(f"File downloaded: {filename}")
+            
+            # Try reading the audio file.
+            try:
+                audio, sr = sf.read(filename)
+                print(f"File read. Sample rate: {sr}. Running OpenL3...")
+            except Exception as read_err:
+                print(f"Error reading {filename}: {read_err}")
+                raise read_err
+            
+            vec, _ = openl3.get_audio_embedding(
+                audio,
+                sr,
+                content_type="music",
+                input_repr="mel256",
+                embedding_size=VECTOR_DIM_AUDIO
+            )
+            print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
+            if vec is not None and len(vec):
+                vec = vec.mean(axis=0).tolist()
+                id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
+                payload = row.to_dict()
+                audio_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
+            else:
+                print("No embeddings returned.")
         else:
-            print(f"File downloaded: {filename}")
-
-        try:
-            audio, sr = sf.read(filename)
-            print(f"File read. Sample rate: {sr}. Running OpenL3...")
-        except Exception as read_err:
-            raise Exception(f"Error reading {filename}: {read_err}")
-
-        vec, _ = openl3.get_audio_embedding(
-            audio,
-            sr,
-            content_type="music",
-            input_repr="mel256",
-            embedding_size=VECTOR_DIM_AUDIO
-        )
-        print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
-        if vec is None or not len(vec):
-            raise Exception("No embeddings returned.")
-
-        vec = vec.mean(axis=0).tolist()
-        payload = row.to_dict()
-        point = PointStruct(id=id_hash, vector=vec, payload=payload)
-        audio_vectors.append(point)
-        print(f"✅ Embedded: {row['song_name']} by {row['artist']} (id_hash: {id_hash})")
+            print("Audio file not found after download.")
     except Exception as e:
-        print(f"Error with '{query}': {e}")
-        continue  # Skip this song and continue.
+        print(f"Error with {query}: {e}")
     finally:
         if filename and os.path.exists(filename):
             try:
@@ -129,8 +99,13 @@ for idx, row in songs_df.iterrows():
             except Exception as ex:
                 print(f"Error cleaning up {filename}: {ex}")
 
-print(f"Generated audio embeddings for {len(audio_vectors)} new songs.")
+print(f"Generated audio embeddings for {len(audio_vectors)} songs.")
 
+if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
+    qdrant.create_collection(
+        collection_name=AUDIO_COLLECTION,
+        vectors_config=VectorParams(size=VECTOR_DIM_AUDIO, distance=Distance.COSINE)
+    )
 if audio_vectors:
     qdrant.upsert(collection_name=AUDIO_COLLECTION, points=audio_vectors)
     print("Uploaded audio embeddings to Qdrant.")
