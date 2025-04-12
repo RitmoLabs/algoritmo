@@ -10,7 +10,7 @@ from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
-# --- Load environment variables ---
+# --- Load environment variables --
 load_dotenv()
 QDRANT_URL = os.getenv("QDRANT_URL")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
