@@ -34,6 +34,7 @@ try:
     scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
     for point in scroll_resp.points:
         try:
+            # Convert point.id to integer if possible
             existing_ids.add(int(point.id))
         except Exception:
             existing_ids.add(point.id)
@@ -47,19 +48,26 @@ audio_vectors = []
 for idx, row in songs_df.iterrows():
     filename = None
     try:
-        query = f"{row['song_name']} {row['artist']}"
-        # Compute the unique hash using song_id (same as used for Qdrant)
-        id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
+        # Build a composite key from user_id and song_id consistently.
+        user_id = str(row['user_id']).strip()
+        song_id = str(row['song_id']).strip()
+        unique_key = f"{user_id}_{song_id}"
+        id_hash = int(hashlib.sha1(unique_key.encode('utf-8')).hexdigest(), 16) % (10 ** 8)
+        
+        # Debug: show unique key and computed hash for this song.
+        print(f"[{idx+1}/{len(songs_df)}] Unique key: {unique_key}, id_hash: {id_hash}")
+        
         if id_hash in existing_ids:
-            print(f"[{idx+1}/{len(songs_df)}] Skipping (already processed): {row['song_name']} by {row['artist']}")
+            print(f"Skipping (already processed): {row['song_name']} by {row['artist']} (id_hash: {id_hash})")
             continue
 
-        print(f"[{idx+1}/{len(songs_df)}] Processing: {row['song_name']} by {row['artist']}")
+        query = f"{row['song_name']} {row['artist']}"
+        print(f"Processing: {row['song_name']} by {row['artist']}")
         filename = f"temp_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
         print(f"Downloading audio: {query}")
         subprocess.run(["spotdl", query, "--output", filename], check=True)
+
         if os.path.exists(filename):
-            # Check if output is a directory; if so, try to obtain an mp3 file from inside.
             if os.path.isdir(filename):
                 print(f"Output is a directory: {filename}")
                 contents = os.listdir(filename)
@@ -94,7 +102,7 @@ for idx, row in songs_df.iterrows():
                 vec = vec.mean(axis=0).tolist()
                 payload = row.to_dict()
                 point = PointStruct(id=id_hash, vector=vec, payload=payload)
-                # Upsert the processed song immediately.
+                # Upsert this song into Qdrant immediately.
                 qdrant.upsert(collection_name=AUDIO_COLLECTION, points=[point])
                 print(f"✅ Embedded and stored: {row['song_name']} by {row['artist']}")
             else:
