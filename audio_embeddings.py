@@ -1,6 +1,7 @@
 import os
 import hashlib
 import subprocess
+import json
 import pandas as pd
 import openl3
 import soundfile as sf
@@ -9,6 +10,46 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from supabase import create_client, Client
 from dotenv import load_dotenv
+
+import math
+
+# Build and sanitize payload, then remove the lyrics field.
+raw_payload = row.to_dict()
+
+# Drop 'lyrics' field if it exists
+raw_payload.pop('lyrics', None)
+
+# Remove any NaN or None values
+raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
+
+payload = sanitize_payload(raw_payload)
+
+def sanitize_payload(payload):
+    """
+    Sanitize the payload to ensure it is valid JSON.
+    - For string values: replace newline and carriage-return characters, trim whitespace,
+      and truncate if longer than a set limit.
+    - Then perform a JSON round-trip (dumps then loads) to ensure validity.
+    """
+    sanitized = {}
+    for k, v in payload.items():
+        if isinstance(v, str):
+            v = v.replace('\n', ' ').replace('\r', ' ').strip()
+            if len(v) > 5000:  # adjust the limit if needed
+                v = v[:5000]
+            sanitized[k] = v
+        elif isinstance(v, (int, float, bool)):
+            sanitized[k] = v
+        else:
+            try:
+                sanitized[k] = json.loads(json.dumps(v))
+            except Exception:
+                sanitized[k] = str(v)
+    try:
+        sanitized = json.loads(json.dumps(sanitized, ensure_ascii=True))
+    except Exception:
+        pass
+    return sanitized
 
 # --- Load environment variables ---
 load_dotenv()
@@ -35,7 +76,6 @@ if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
 existing_ids = set()
 try:
     scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
-    # If scroll_resp is a tuple, use the first element; otherwise, access .points.
     points = scroll_resp[0] if isinstance(scroll_resp, tuple) else scroll_resp.points
     for point in points:
         try:
@@ -53,11 +93,11 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# For testing, process a subset (adjust the slice as needed; here, records 40 to 50)
-for idx, row in songs_df[40:41].iterrows():
+# Process a test batch (e.g. records 40 to 50)
+for idx, row in songs_df[40:50].iterrows():
     filename = None
     try:
-        # Compute unique key solely from song_id (as string, stripped)
+        # Compute the unique key from song_id only (as a stripped string)
         unique_key = str(row['song_id']).strip()
         id_hash = int(hashlib.sha1(unique_key.encode('utf-8')).hexdigest(), 16) % (10 ** 8)
         print(f"[{idx+1}/{len(songs_df)}] Unique key: '{unique_key}', computed id_hash: {id_hash}")
@@ -74,6 +114,7 @@ for idx, row in songs_df[40:41].iterrows():
         if not os.path.exists(filename):
             raise Exception("Audio file not found after download.")
 
+        # If output is directory, pick an mp3 file inside.
         if os.path.isdir(filename):
             print(f"Output is a directory: {filename}")
             contents = os.listdir(filename)
@@ -104,12 +145,14 @@ for idx, row in songs_df[40:41].iterrows():
         print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
         if vec is None or not len(vec):
             raise Exception("No embeddings returned.")
-
         vec = vec.mean(axis=0).tolist()
-        # Build payload and remove the 'lyrics' field.
-        payload = row.to_dict()
-        if 'lyrics' in payload:
-            del payload['lyrics']
+        
+        # Build and sanitize payload, then remove the lyrics field.
+        raw_payload = row.to_dict()
+        if 'lyrics' in raw_payload:
+            del raw_payload['lyrics']
+        payload = sanitize_payload(raw_payload)
+        
         point = PointStruct(id=id_hash, vector=vec, payload=payload)
         audio_vectors.append(point)
         print(f"✅ Embedded: {row['song_name']} by {row['artist']} (id_hash: {id_hash})")
