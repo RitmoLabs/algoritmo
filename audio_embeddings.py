@@ -13,17 +13,6 @@ from dotenv import load_dotenv
 
 import math
 
-# Build and sanitize payload, then remove the lyrics field.
-raw_payload = row.to_dict()
-
-# Drop 'lyrics' field if it exists
-raw_payload.pop('lyrics', None)
-
-# Remove any NaN or None values
-raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
-
-payload = sanitize_payload(raw_payload)
-
 def sanitize_payload(payload):
     """
     Sanitize the payload to ensure it is valid JSON.
@@ -147,11 +136,16 @@ for idx, row in songs_df[40:41].iterrows():
             raise Exception("No embeddings returned.")
         vec = vec.mean(axis=0).tolist()
         
-        # Build and sanitize payload, then remove the lyrics field.
-        raw_payload = row.to_dict()
-        if 'lyrics' in raw_payload:
-            del raw_payload['lyrics']
-        payload = sanitize_payload(raw_payload)
+# Build and sanitize payload safely
+raw_payload = row.to_dict()
+
+# Drop 'lyrics' field if it exists
+raw_payload.pop('lyrics', None)
+
+# Remove any NaN or None values before sanitizing
+raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
+
+payload = sanitize_payload(raw_payload)
         
         point = PointStruct(id=id_hash, vector=vec, payload=payload)
         audio_vectors.append(point)
