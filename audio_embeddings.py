@@ -2,6 +2,7 @@ import os
 import hashlib
 import subprocess
 import json
+import math
 import pandas as pd
 import openl3
 import soundfile as sf
@@ -10,20 +11,20 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from supabase import create_client, Client
 from dotenv import load_dotenv
-import math
 
 def sanitize_payload(payload):
     """
     Sanitize the payload to ensure it is valid JSON.
-    - For string values: replace newline and carriage-return characters, trim whitespace,
-      and truncate if longer than a set limit.
-    - Then perform a JSON round-trip (dumps then loads) to ensure validity.
+    For string values, replace newline and carriage-return characters with a space,
+    trim whitespace, and truncate if longer than a set limit.
+    Then perform a JSON round-trip (dumps then loads) to ensure validity.
     """
     sanitized = {}
     for k, v in payload.items():
         if isinstance(v, str):
+            # Replace newlines/carriage returns, trim extra spaces.
             v = v.replace('\n', ' ').replace('\r', ' ').strip()
-            if len(v) > 5000:  # adjust the limit if needed
+            if len(v) > 5000:  # Limit string length if needed.
                 v = v[:5000]
             sanitized[k] = v
         elif isinstance(v, (int, float, bool)):
@@ -34,6 +35,7 @@ def sanitize_payload(payload):
             except Exception:
                 sanitized[k] = str(v)
     try:
+        # Ensure we get valid JSON by doing a round-trip.
         sanitized = json.loads(json.dumps(sanitized, ensure_ascii=True))
     except Exception:
         pass
@@ -64,6 +66,7 @@ if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
 existing_ids = set()
 try:
     scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
+    # Handle whether scroll_resp is a tuple or has .points
     points = scroll_resp[0] if isinstance(scroll_resp, tuple) else scroll_resp.points
     for point in points:
         try:
@@ -85,7 +88,7 @@ audio_vectors = []
 for idx, row in songs_df[40:41].iterrows():
     filename = None
     try:
-        # Compute the unique key from song_id only (as a stripped string)
+        # Compute the unique key solely from song_id (converted to string and stripped)
         unique_key = str(row['song_id']).strip()
         id_hash = int(hashlib.sha1(unique_key.encode('utf-8')).hexdigest(), 16) % (10 ** 8)
         print(f"[{idx+1}/{len(songs_df)}] Unique key: '{unique_key}', computed id_hash: {id_hash}")
@@ -102,7 +105,6 @@ for idx, row in songs_df[40:41].iterrows():
         if not os.path.exists(filename):
             raise Exception("Audio file not found after download.")
 
-        # If output is directory, pick an mp3 file inside.
         if os.path.isdir(filename):
             print(f"Output is a directory: {filename}")
             contents = os.listdir(filename)
@@ -133,18 +135,14 @@ for idx, row in songs_df[40:41].iterrows():
         print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
         if vec is None or not len(vec):
             raise Exception("No embeddings returned.")
+
         vec = vec.mean(axis=0).tolist()
-        
-# Build and sanitize payload safely
         raw_payload = row.to_dict()
-
-# Drop 'lyrics' field if it exists
+        # Remove the 'lyrics' field if present.
         raw_payload.pop('lyrics', None)
-
-# Remove any NaN or None values before sanitizing
+        # Filter out None values and NaNs.
         raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
-
-payload = sanitize_payload(raw_payload)
+        payload = sanitize_payload(raw_payload)
         
         point = PointStruct(id=id_hash, vector=vec, payload=payload)
         audio_vectors.append(point)
