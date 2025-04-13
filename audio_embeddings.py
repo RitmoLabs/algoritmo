@@ -136,13 +136,13 @@ for idx, row in songs_df[40:41].iterrows():
         vec = vec.mean(axis=0).tolist()
         
 # Build and sanitize payload safely
-raw_payload = row.to_dict()
+        raw_payload = row.to_dict()
 
 # Drop 'lyrics' field if it exists
-raw_payload.pop('lyrics', None)
+        raw_payload.pop('lyrics', None)
 
 # Remove any NaN or None values before sanitizing
-raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
+        raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
 
 payload = sanitize_payload(raw_payload)
         
