@@ -23,16 +23,19 @@ VECTOR_DIM_AUDIO = 512
 qdrant = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY, prefer_grpc=False)
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- Retrieve song metadata from Supabase ---
-songs_data = supabase.table("songs").select("*").execute()
-songs_df = pd.DataFrame(songs_data.data)
-print("Starting audio embeddings process...")
+# --- Ensure the Qdrant collection exists ---
+if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
+    print(f"Collection {AUDIO_COLLECTION} does not exist. Creating it.")
+    qdrant.create_collection(
+        collection_name=AUDIO_COLLECTION,
+        vectors_config=VectorParams(size=VECTOR_DIM_AUDIO, distance=Distance.COSINE)
+    )
 
 # --- Retrieve existing song IDs from Qdrant ---
 existing_ids = set()
 try:
     scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
-    # If scroll_resp is a tuple, extract the points.
+    # Handle whether scroll_resp is a tuple or has attribute .points
     points = scroll_resp[0] if isinstance(scroll_resp, tuple) else scroll_resp.points
     for point in points:
         try:
@@ -43,13 +46,18 @@ try:
 except Exception as e:
     print("Error fetching existing points from Qdrant:", e)
 
+# --- Retrieve song metadata from Supabase ---
+songs_data = supabase.table("songs").select("*").execute()
+songs_df = pd.DataFrame(songs_data.data)
+print("Starting audio embeddings process...")
+
 audio_vectors = []
 
-# --- Process songs from index 40 to 50
-for idx, row in songs_df[40:50].iterrows():
+# Process a test batch (adjust slice as needed).
+for idx, row in songs_df[40:42].iterrows():
     filename = None
     try:
-        # Use song_id only (as a string, stripped) as unique key.
+        # Compute unique key solely from song_id (as a string, stripped)
         unique_key = str(row['song_id']).strip()
         id_hash = int(hashlib.sha1(unique_key.encode('utf-8')).hexdigest(), 16) % (10 ** 8)
         print(f"[{idx+1}/{len(songs_df)}] Unique key: '{unique_key}', computed id_hash: {id_hash}")
@@ -66,7 +74,7 @@ for idx, row in songs_df[40:50].iterrows():
         if not os.path.exists(filename):
             raise Exception("Audio file not found after download.")
 
-        # If spotdl created a directory, grab an mp3 file from it.
+        # If spotdl created a directory, attempt to find an mp3 file inside.
         if os.path.isdir(filename):
             print(f"Output is a directory: {filename}")
             contents = os.listdir(filename)
@@ -99,7 +107,15 @@ for idx, row in songs_df[40:50].iterrows():
             raise Exception("No embeddings returned.")
 
         vec = vec.mean(axis=0).tolist()
-        payload = row.to_dict()
+        # Construct the payload and filter to remove None values.
+        payload = {k: v for k, v in row.to_dict().items() if v is not None}
+        # Sanitize the lyrics field if present.
+        if 'lyrics' in payload:
+            payload['lyrics'] = payload['lyrics'].replace('\n', ' ').strip()
+            # Optionally truncate to, say, 10000 characters:
+            if len(payload['lyrics']) > 10000:
+                payload['lyrics'] = payload['lyrics'][:10000]
+        
         point = PointStruct(id=id_hash, vector=vec, payload=payload)
         audio_vectors.append(point)
         print(f"✅ Embedded: {row['song_name']} by {row['artist']} (id_hash: {id_hash})")
@@ -123,8 +139,11 @@ for idx, row in songs_df[40:50].iterrows():
 
 print(f"Generated audio embeddings for {len(audio_vectors)} new songs.")
 
-if audio_vectors:
-    qdrant.upsert(collection_name=AUDIO_COLLECTION, points=audio_vectors)
-    print("Uploaded audio embeddings to Qdrant.")
-else:
-    print("No audio embeddings to upload.")
+try:
+    if audio_vectors:
+        qdrant.upsert(collection_name=AUDIO_COLLECTION, points=audio_vectors)
+        print("Uploaded audio embeddings to Qdrant.")
+    else:
+        print("No audio embeddings to upload.")
+except Exception as e:
+    print("Error during Qdrant upsert:", e)
