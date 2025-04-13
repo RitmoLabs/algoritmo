@@ -35,7 +35,7 @@ if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
 existing_ids = set()
 try:
     scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
-    # Handle whether scroll_resp is a tuple or has attribute .points
+    # If scroll_resp is a tuple, use the first element; otherwise, access .points.
     points = scroll_resp[0] if isinstance(scroll_resp, tuple) else scroll_resp.points
     for point in points:
         try:
@@ -53,11 +53,11 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# Process a test batch (adjust slice as needed).
-for idx, row in songs_df[40:42].iterrows():
+# For testing, process a subset (adjust the slice as needed; here, records 40 to 50)
+for idx, row in songs_df[40:41].iterrows():
     filename = None
     try:
-        # Compute unique key solely from song_id (as a string, stripped)
+        # Compute unique key solely from song_id (as string, stripped)
         unique_key = str(row['song_id']).strip()
         id_hash = int(hashlib.sha1(unique_key.encode('utf-8')).hexdigest(), 16) % (10 ** 8)
         print(f"[{idx+1}/{len(songs_df)}] Unique key: '{unique_key}', computed id_hash: {id_hash}")
@@ -74,7 +74,6 @@ for idx, row in songs_df[40:42].iterrows():
         if not os.path.exists(filename):
             raise Exception("Audio file not found after download.")
 
-        # If spotdl created a directory, attempt to find an mp3 file inside.
         if os.path.isdir(filename):
             print(f"Output is a directory: {filename}")
             contents = os.listdir(filename)
@@ -107,15 +106,10 @@ for idx, row in songs_df[40:42].iterrows():
             raise Exception("No embeddings returned.")
 
         vec = vec.mean(axis=0).tolist()
-        # Construct the payload and filter to remove None values.
-        payload = {k: v for k, v in row.to_dict().items() if v is not None}
-        # Sanitize the lyrics field if present.
+        # Build payload and remove the 'lyrics' field.
+        payload = row.to_dict()
         if 'lyrics' in payload:
-            payload['lyrics'] = payload['lyrics'].replace('\n', ' ').strip()
-            # Optionally truncate to, say, 10000 characters:
-            if len(payload['lyrics']) > 10000:
-                payload['lyrics'] = payload['lyrics'][:10000]
-        
+            del payload['lyrics']
         point = PointStruct(id=id_hash, vector=vec, payload=payload)
         audio_vectors.append(point)
         print(f"✅ Embedded: {row['song_name']} by {row['artist']} (id_hash: {id_hash})")
