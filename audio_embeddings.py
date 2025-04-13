@@ -10,7 +10,6 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from supabase import create_client, Client
 from dotenv import load_dotenv
-
 import math
 
 def sanitize_payload(payload):
