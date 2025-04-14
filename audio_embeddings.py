@@ -113,7 +113,7 @@ for idx, row in songs_df[20:100].iterrows():
         raw_payload.pop('lyrics', None)
         # Filter out None values and NaNs.
         raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
-        payload = sanitize_payload(raw_payload)
+        payload = raw_payload
         
         point = PointStruct(id=id_hash, vector=vec, payload=payload)
         audio_vectors.append(point)
