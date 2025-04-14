@@ -62,20 +62,39 @@ if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
         vectors_config=VectorParams(size=VECTOR_DIM_AUDIO, distance=Distance.COSINE)
     )
 
-# --- Retrieve existing song IDs from Qdrant ---
+# --- Retrieve existing song IDs from Qdrant, prevent dupes ---
 existing_ids = set()
 try:
-    scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
-    # Handle whether scroll_resp is a tuple or has .points
-    points = scroll_resp[0] if isinstance(scroll_resp, tuple) else scroll_resp.points
-    for point in points:
-        try:
-            existing_ids.add(int(point.id))
-        except Exception:
-            existing_ids.add(point.id)
-    print(f"Found {len(existing_ids)} existing audio embeddings in Qdrant.")
+    offset = None  # this helps us get the next page
+    while True:
+        scroll_resp = qdrant.scroll(
+            collection_name=AUDIO_COLLECTION,
+            limit=1000,
+            with_payload=False,
+            offset=offset
+        )
+
+        # Handle old vs new Qdrant client behavior
+        points = scroll_resp[0] if isinstance(scroll_resp, tuple) else scroll_resp.points
+        next_offset = scroll_resp[1] if isinstance(scroll_resp, tuple) else scroll_resp.next_page_offset
+
+        if not points:
+            break  # nothing left to scroll
+
+        for point in points:
+            try:
+                existing_ids.add(int(point.id))
+            except:
+                existing_ids.add(point.id)
+
+        if not next_offset:
+            break  # we're done
+        offset = next_offset  # move to next page
+
+    print(f"✅ Loaded {len(existing_ids)} existing audio embeddings from Qdrant.")
+
 except Exception as e:
-    print("Error fetching existing points from Qdrant:", e)
+    print("⚠️ Error fetching existing points from Qdrant:", e)
 
 # --- Retrieve song metadata from Supabase ---
 songs_data = supabase.table("songs").select("*").execute()
@@ -84,8 +103,8 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# Process a test batch (e.g. records 40 to 50)
-for idx, row in songs_df[0:10].iterrows():
+# Process everything
+for idx, row in songs_df.iterrows():
     filename = None
     try:
         # Compute the unique key solely from song_id (converted to string and stripped)
