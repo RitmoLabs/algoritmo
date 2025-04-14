@@ -12,35 +12,6 @@ from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
-def sanitize_payload(payload):
-    """
-    Sanitize the payload to ensure it is valid JSON.
-    For string values, replace newline and carriage-return characters with a space,
-    trim whitespace, and truncate if longer than a set limit.
-    Then perform a JSON round-trip (dumps then loads) to ensure validity.
-    """
-    sanitized = {}
-    for k, v in payload.items():
-        if isinstance(v, str):
-            # Replace newlines/carriage returns, trim extra spaces.
-            v = v.replace('\n', ' ').replace('\r', ' ').strip()
-            if len(v) > 5000:  # Limit string length if needed.
-                v = v[:5000]
-            sanitized[k] = v
-        elif isinstance(v, (int, float, bool)):
-            sanitized[k] = v
-        else:
-            try:
-                sanitized[k] = json.loads(json.dumps(v))
-            except Exception:
-                sanitized[k] = str(v)
-    try:
-        # Ensure we get valid JSON by doing a round-trip.
-        sanitized = json.loads(json.dumps(sanitized, ensure_ascii=True))
-    except Exception:
-        pass
-    return sanitized
-
 # --- Load environment variables ---
 load_dotenv()
 QDRANT_URL = os.getenv("QDRANT_URL")
@@ -85,7 +56,7 @@ print("Starting audio embeddings process...")
 audio_vectors = []
 
 # Process everything
-for idx, row in songs_df[10:20].iterrows():
+for idx, row in songs_df[20:100].iterrows():
     filename = None
     try:
         # Compute the unique key solely from song_id (converted to string and stripped)
