@@ -56,7 +56,7 @@ print("Starting audio embeddings process...")
 audio_vectors = []
 
 # Process everything small batch for testing
-for idx, row in songs_df[43:50].iterrows():
+for idx, row in songs_df[43:44].iterrows():
     filename = None
     try:
         # Compute the unique key solely from song_id (converted to string and stripped)
