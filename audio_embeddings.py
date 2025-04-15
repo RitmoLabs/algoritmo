@@ -71,7 +71,7 @@ for idx, row in songs_df[43:50].iterrows():
         print(f"Processing: {row['song_name']} by {row['artist']}")
         filename = f"temp_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
         print(f"Downloading audio: {query}")
-        subprocess.run(["spotdl", query, "--output", filename], check=True, timeout=300)
+        subprocess.run(["spotdl", query, "--output", filename], check=True, timeout=600)
         
         if not os.path.exists(filename):
             raise Exception("Audio file not found after download.")
