@@ -3,6 +3,7 @@ import hashlib
 import subprocess
 import json
 import math
+import numpy as np
 import pandas as pd
 import openl3
 import librosa
@@ -11,6 +12,32 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from supabase import create_client, Client
 from dotenv import load_dotenv
+
+def sanitize_payload(payload):
+    """
+    Sanitize the payload to ensure it is valid JSON.
+    For string values, replace newline and carriage-return characters, trim whitespace,
+    and truncate if longer than a set limit. Then perform a JSON round-trip to ensure validity.
+    """
+    sanitized = {}
+    for k, v in payload.items():
+        if isinstance(v, str):
+            v = v.replace('\n', ' ').replace('\r', ' ').strip()
+            if len(v) > 5000:
+                v = v[:5000]
+            sanitized[k] = v
+        elif isinstance(v, (int, float, bool)):
+            sanitized[k] = v
+        else:
+            try:
+                sanitized[k] = json.loads(json.dumps(v))
+            except Exception:
+                sanitized[k] = str(v)
+    try:
+        sanitized = json.loads(json.dumps(sanitized, ensure_ascii=True))
+    except Exception:
+        pass
+    return sanitized
 
 # --- Load environment variables ---
 load_dotenv()
@@ -37,7 +64,6 @@ if not qdrant.collection_exists(collection_name=AUDIO_COLLECTION):
 existing_ids = set()
 try:
     scroll_resp = qdrant.scroll(collection_name=AUDIO_COLLECTION, limit=1000, with_payload=False)
-    # Handle whether scroll_resp is a tuple or has .points
     points = scroll_resp[0] if isinstance(scroll_resp, tuple) else scroll_resp.points
     for point in points:
         try:
@@ -55,11 +81,11 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# Process everything small batch for testing
-for idx, row in songs_df[43:44].iterrows():
+# Process a test batch (e.g. records 40 to 50)
+for idx, row in songs_df[40:50].iterrows():
     filename = None
     try:
-        # Compute the unique key solely from song_id (converted to string and stripped)
+        # Compute unique key solely from song_id (converted to string and stripped)
         unique_key = str(row['song_id']).strip()
         id_hash = int(hashlib.sha1(unique_key.encode('utf-8')).hexdigest(), 16) % (10 ** 8)
         print(f"[{idx+1}/{len(songs_df)}] Unique key: '{unique_key}', computed id_hash: {id_hash}")
@@ -91,44 +117,53 @@ for idx, row in songs_df[43:44].iterrows():
             print(f"File downloaded: {filename}")
 
         try:
-    # Replace sf.read with librosa.load
+            # Use librosa.load to read audio.
             audio, sr = librosa.load(filename, sr=48000, mono=True)
             duration = len(audio) / sr
             print(f"🕒 Duration: {duration:.2f}s — {row['song_name']} by {row['artist']}")
-
-        if duration > 600:
-        print(f"⚠️ Trimming '{row['song_name']}' to 5 minutes for embedding.")
-        audio = audio[:sr * 300]  # 5 minutes max
-
-    # Continue as usual
-    vec, _ = openl3.get_audio_embedding(
-        audio,
-        sr,
-        content_type="music",
-        input_repr="mel256",
-        embedding_size=VECTOR_DIM_AUDIO
-    )
         except Exception as read_err:
             raise Exception(f"Error reading {filename}: {read_err}")
 
-        vec, _ = openl3.get_audio_embedding(
-            audio,
-            sr,
-            content_type="music",
-            input_repr="mel256",
-            embedding_size=VECTOR_DIM_AUDIO
-        )
-        print(f"OpenL3 vector shape: {vec.shape if vec is not None else 'None'}")
-        if vec is None or not len(vec):
-            raise Exception("No embeddings returned.")
+        # If the song is longer than 10 minutes, split it into segments (5-minute segments) and average embeddings.
+        if duration > 600:
+            print(f"⚠️ Song longer than 10 minutes. Splitting into 5-minute segments.")
+            seg_length = sr * 300  # 5 minutes in samples.
+            seg_embeddings = []
+            for start in range(0, len(audio), seg_length):
+                segment = audio[start:start + seg_length]
+                if len(segment) == 0:
+                    continue
+                seg_vec, _ = openl3.get_audio_embedding(
+                    segment, sr,
+                    content_type="music",
+                    input_repr="mel256",
+                    embedding_size=VECTOR_DIM_AUDIO
+                )
+                if seg_vec is not None and len(seg_vec):
+                    seg_embeddings.append(np.mean(seg_vec, axis=0))
+            if seg_embeddings:
+                vec = np.mean(seg_embeddings, axis=0).tolist()
+            else:
+                raise Exception("No embeddings computed from segments.")
+        else:
+            vec, _ = openl3.get_audio_embedding(
+                audio, sr,
+                content_type="music",
+                input_repr="mel256",
+                embedding_size=VECTOR_DIM_AUDIO
+            )
+            if vec is not None and len(vec):
+                vec = vec.mean(axis=0).tolist()
+            else:
+                raise Exception("No embeddings returned.")
 
-        vec = vec.mean(axis=0).tolist()
         raw_payload = row.to_dict()
         # Remove the 'lyrics' field if present.
         raw_payload.pop('lyrics', None)
         # Filter out None values and NaNs.
-        raw_payload = {k: v for k, v in raw_payload.items() if v is not None and not (isinstance(v, float) and math.isnan(v))}
-        payload = raw_payload
+        raw_payload = {k: v for k, v in raw_payload.items()
+                       if v is not None and not (isinstance(v, float) and math.isnan(v))}
+        payload = sanitize_payload(raw_payload)
         
         point = PointStruct(id=id_hash, vector=vec, payload=payload)
         audio_vectors.append(point)
