@@ -82,7 +82,7 @@ print("Starting audio embeddings process...")
 
 audio_vectors = []
 
-# Process a test batch (e.g. records 40 to 50)
+# Process a test batch (e.g. records 50 to 100)
 for idx, row in songs_df[50:100].iterrows():
     filename = None
     try:
