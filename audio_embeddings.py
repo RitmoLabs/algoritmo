@@ -5,7 +5,7 @@ import json
 import math
 import pandas as pd
 import openl3
-import soundfile as sf
+import librosa
 import shutil
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
@@ -71,7 +71,7 @@ for idx, row in songs_df[43:44].iterrows():
         print(f"Processing: {row['song_name']} by {row['artist']}")
         filename = f"temp_{hashlib.sha1(query.encode()).hexdigest()[:10]}.mp3"
         print(f"Downloading audio: {query}")
-        subprocess.run(["spotdl", query, "--output", filename], check=True, timeout=600)
+        subprocess.run(["spotdl", query, "--output", filename], check=True, timeout=800)
         
         if not os.path.exists(filename):
             raise Exception("Audio file not found after download.")
@@ -91,8 +91,23 @@ for idx, row in songs_df[43:44].iterrows():
             print(f"File downloaded: {filename}")
 
         try:
-            audio, sr = sf.read(filename)
-            print(f"File read. Sample rate: {sr}. Running OpenL3...")
+    # Replace sf.read with librosa.load
+            audio, sr = librosa.load(filename, sr=48000, mono=True)
+            duration = len(audio) / sr
+            print(f"🕒 Duration: {duration:.2f}s — {row['song_name']} by {row['artist']}")
+
+        if duration > 600:
+        print(f"⚠️ Trimming '{row['song_name']}' to 5 minutes for embedding.")
+        audio = audio[:sr * 300]  # 5 minutes max
+
+    # Continue as usual
+    vec, _ = openl3.get_audio_embedding(
+        audio,
+        sr,
+        content_type="music",
+        input_repr="mel256",
+        embedding_size=VECTOR_DIM_AUDIO
+    )
         except Exception as read_err:
             raise Exception(f"Error reading {filename}: {read_err}")
 
