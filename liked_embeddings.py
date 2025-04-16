@@ -8,6 +8,8 @@ from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from dotenv import load_dotenv
 import uuid
 
+load_dotenv()
+
 # --- CONFIG ---
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
