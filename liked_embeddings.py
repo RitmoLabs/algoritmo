@@ -5,6 +5,7 @@ from spotipy.oauth2 import SpotifyOAuth
 from sentence_transformers import SentenceTransformer
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
+from dotenv import load_dotenv
 import uuid
 
 # --- CONFIG ---
