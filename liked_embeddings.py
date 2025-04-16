@@ -16,7 +16,9 @@ SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI")
 GENIUS_API_KEY = os.getenv("GENIUS_API_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
-qdrant = QdrantClient(url=QDRANT_URL)  # Use QDRANT_URL here
+
+# Initialize Qdrant client using QDRANT_URL
+qdrant = QdrantClient(url=QDRANT_URL)
 
 COLLECTION_NAME = "liked_vectors"
 
@@ -29,7 +31,6 @@ sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
 ))
 
 lyrics_model = SentenceTransformer('all-MiniLM-L6-v2')
-qdrant = QdrantClient(host=QDRANT_HOST)
 
 # --- QDRANT SETUP ---
 def create_collection():
