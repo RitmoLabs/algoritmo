@@ -16,7 +16,7 @@ SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI")
 GENIUS_API_KEY = os.getenv("GENIUS_API_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
-qdrant = QdrantClient(url=QDRANT_URL)
+qdrant = QdrantClient(url=QDRANT_URL)  # Use QDRANT_URL here
 
 COLLECTION_NAME = "liked_vectors"
 
