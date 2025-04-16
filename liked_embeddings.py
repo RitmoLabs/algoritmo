@@ -16,9 +16,10 @@ SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI")
 GENIUS_API_KEY = os.getenv("GENIUS_API_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")  # Include this if your Qdrant instance requires an API key
 
-# Initialize Qdrant client using QDRANT_URL
-qdrant = QdrantClient(url=QDRANT_URL)
+# Initialize Qdrant client using QDRANT_URL, with optional api_key and skipping version check.
+qdrant = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY, check_version=False)
 
 COLLECTION_NAME = "liked_vectors"
 
@@ -34,7 +35,8 @@ lyrics_model = SentenceTransformer('all-MiniLM-L6-v2')
 
 # --- QDRANT SETUP ---
 def create_collection():
-    if COLLECTION_NAME not in [c.name for c in qdrant.get_collections().collections]:
+    existing_collections = [c.name for c in qdrant.get_collections().collections]
+    if COLLECTION_NAME not in existing_collections:
         qdrant.recreate_collection(
             collection_name=COLLECTION_NAME,
             vectors_config={
@@ -49,7 +51,7 @@ def get_liked_songs(limit=50):
     offset = 0
     while True:
         page = sp.current_user_saved_tracks(limit=limit, offset=offset)
-        items = page.get('items', [])
+        items = page.get("items", [])
         if not items:
             break
         results.extend(items)
@@ -80,7 +82,6 @@ def embed_lyrics(lyrics):
 
 # --- UPSERT TO QDRANT WITH DE-DUPLICATION ---
 def insert_into_qdrant(song, lyric_vec):
-    # Check if the song is already in the collection
     existing = qdrant.scroll(
         collection_name=COLLECTION_NAME,
         scroll_filter={"must": [{"key": "spotify_id", "match": {"value": song["id"]}}]},
@@ -114,7 +115,6 @@ def main():
 
     for song in songs:
         print(f"🎵 Processing: {song['name']} by {song['artist']}")
-
         lyrics = get_lyrics(song["name"], song["artist"])
         if not lyrics:
             print("→ Skipping (lyrics not found)")
