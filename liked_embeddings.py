@@ -80,7 +80,7 @@ def get_lyrics(title, artist):
 def embed_lyrics(lyrics):
     return lyrics_model.encode(lyrics)
 
-# --- UPSERT TO QDRANT WITH DE-DUPLICATION ---
+# --- UPSERT TO QDRANT WITH DE-DUPLICATION --
 def insert_into_qdrant(song, lyric_vec):
     existing = qdrant.scroll(
         collection_name=COLLECTION_NAME,
