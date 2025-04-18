@@ -108,7 +108,7 @@ def insert_into_qdrant(song, lyric_vec):
     )
     print(f"✅ Inserted: {song['name']} by {song['artist']}")
 
-# --- MAIN SCRIPT ---
+# --- MAIN SCRIPT --
 def main():
     create_collection()
     songs = get_liked_songs()
