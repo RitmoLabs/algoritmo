@@ -62,7 +62,7 @@ def get_liked_songs(limit=50):
         "artist": item["track"]["artists"][0]["name"]
     } for item in results]
 
-# --- FETCH LYRICS VIA GENIUS --
+# --- FETCH LYRICS VIA GENIUS ---
 def get_lyrics(title, artist):
     search_url = f"https://api.genius.com/search?q={title} {artist}"
     headers = {"Authorization": f"Bearer {GENIUS_API_KEY}"}
