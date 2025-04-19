@@ -76,7 +76,7 @@ def get_lyrics(title, artist):
     except Exception:
         return None
 
-# --- EMBED LYRICS ---
+# --- EMBED LYRICS ----
 def embed_lyrics(lyrics):
     return lyrics_model.encode(lyrics)
 
