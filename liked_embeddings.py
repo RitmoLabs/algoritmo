@@ -7,6 +7,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http.models import PointStruct, VectorParams, Distance
 from dotenv import load_dotenv
 import uuid
+import bs4
 
 load_dotenv()
 
@@ -14,7 +15,7 @@ load_dotenv()
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI")
-GENIUS_API_KEY = os.getenv("GENIUS_API_KEY")
+GENIUS_API_KEY = os.getenv("GENIUS_ACCESS_TOKEN")
 QDRANT_URL = os.getenv("QDRANT_URL")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")  
 
@@ -62,19 +63,36 @@ def get_liked_songs(limit=50):
         "artist": item["track"]["artists"][0]["name"]
     } for item in results]
 
-# --- FETCH LYRICS VIA GENIUS ----
+# --- FETCH LYRICS VIA GENIUS ---
 def get_lyrics(title, artist):
-    search_url = f"https://api.genius.com/search?q={title} {artist}"
     headers = {"Authorization": f"Bearer {GENIUS_API_KEY}"}
-    try:
-        response = requests.get(search_url, headers=headers).json()
-        for hit in response["response"]["hits"]:
-            if artist.lower() in hit["result"]["primary_artist"]["name"].lower():
-                lyrics_url = hit["result"]["url"]
-                html = requests.get(lyrics_url).text
-                return html.split("Lyrics")[1].split("</div>")[0]
-    except Exception:
-        return None
+    search_url = "https://api.genius.com/search"
+    params = {"q": f"{title} {artist}"}
+    response = requests.get(search_url, params=params, headers=headers)
+    if response.status_code != 200:
+        print(f"Error: Received status code {response.status_code} from Genius API.")
+        return ""
+    hits = response.json().get("response", {}).get("hits", [])
+    if not hits:
+        print(f"No results found for {title} by {artist} on Genius.")
+        return ""
+    song_path = hits[0]["result"]["path"]
+    song_url = f"https://genius.com{song_path}"
+    html_response = requests.get(song_url)
+    if html_response.status_code != 200:
+        print(f"Error fetching Genius page: {html_response.status_code}")
+        return ""
+    soup = bs4.BeautifulSoup(html_response.text, "html.parser")
+    lyrics_div = soup.find("div", class_="lyrics")
+    if lyrics_div:
+        lyrics = lyrics_div.get_text(separator="\n").strip()
+        return lyrics
+    lyrics_containers = soup.find_all("div", class_=lambda value: value and "Lyrics__Container" in value)
+    if lyrics_containers:
+        lyrics = "\n".join([container.get_text(separator="\n").strip() for container in lyrics_containers])
+        return lyrics
+    print("Lyrics not found on Genius page for:", title, "by", artist)
+    return ""
 
 # --- EMBED LYRICS ---
 def embed_lyrics(lyrics):
