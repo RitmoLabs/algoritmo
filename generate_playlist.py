@@ -7,7 +7,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
 from firebase_admin import messaging, credentials, initialize_app
 
-from weights_embeddings import fetch_context_weights, get_vector_from_qdrant  # Assumed helper functions
+from weights_embeddings import fetch_context_weights, get_vector_from_qdrant
 
 # === CONFIG ===
 SUPABASE_URL = os.getenv("SUPABASE_URL")
