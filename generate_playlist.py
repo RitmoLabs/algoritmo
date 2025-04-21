@@ -15,7 +15,7 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 FIREBASE_CREDENTIAL_PATH = os.getenv("FIREBASE_CREDENTIAL_PATH")
-USER_ID = "demo_user_001"
+USER_ID = "test_user"
 
 # === INIT ===
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
