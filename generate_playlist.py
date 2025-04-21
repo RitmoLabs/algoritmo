@@ -64,7 +64,7 @@ def query_all_qdrant(seeds):
                 })
 
     # Liked embeddings - 10% theme-based + 10% random
-    liked_seeds = seeds[:2]  # use 2 for mood-based similarity
+    liked_seeds = seeds[:2]  # 2 for mood-based similarity
     for seed_id in liked_seeds:
         vector = get_vector_from_qdrant(seed_id, "liked_embeddings")
         results = query_qdrant_collection(vector, "liked_embeddings")
