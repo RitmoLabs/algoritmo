@@ -129,7 +129,7 @@ def name_playlist_with_gpt(seed_titles, context):
     return response.choices[0].message["content"].strip()
 
 # === PUSH TO FIREBASE ===
-def push_to_firebase(playlist_name, songs):
+#def push_to_firebase(playlist_name, songs):
     message = messaging.Message(
         data={
             'playlist_name': playlist_name,
