@@ -3,27 +3,21 @@ import openai
 import datetime
 import uuid
 import random
-import numpy as np
 from supabase import create_client
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
-#from firebase_admin import messaging, credentials, initialize_app
-
-from weights_embeddings import fetch_context_weights, get_vector_from_qdrant
 
 # === CONFIG ===
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-#FIREBASE_CREDENTIAL_PATH = os.getenv("FIREBASE_CREDENTIAL_PATH")
 USER_ID = "test_user"
 
 # === INIT ===
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 qdrant = QdrantClient(host=QDRANT_URL)
 openai.api_key = OPENAI_API_KEY
-#initialize_app(credentials.Certificate(FIREBASE_CREDENTIAL_PATH))
 
 # === GET CONTEXT ===
 def get_latest_context(user_id):
@@ -38,14 +32,38 @@ def get_latest_context(user_id):
     )
     return response.data[0] if response.data else None
 
+# === FETCH STORED CONTEXT WEIGHTS ===
+def fetch_context_weights_from_db(user_id, context_key):
+    # Assumes you've already generated and stored weights in a Supabase table 'context_weights'
+    response = (
+        supabase
+        .table("context_weights")
+        .select("weights")
+        .eq("user_id", user_id)
+        .eq("context_key", context_key)
+        .limit(1)
+        .execute()
+    )
+    if not response.data:
+        return {}
+    return response.data[0]["weights"]
+
 # === THOMPSON SAMPLING SEEDS ===
 def thompson_sampling_seeds(user_id, context):
     context_key = f"{context['location']}_{context['time_segment']}"
-    weights = fetch_context_weights(user_id, context_key)
+    weights = fetch_context_weights_from_db(user_id, context_key)
     sorted_weights = sorted(weights.items(), key=lambda x: x[1], reverse=True)
     return [song_id for song_id, _ in sorted_weights[:5]]
 
 # === QDRANT QUERIES ===
+def get_vector_from_qdrant(item_id, collection_name):
+    point = qdrant.retrieve(
+        collection_name=collection_name,
+        ids=[item_id]
+    ).result[0]
+    return point.vector
+
+
 def query_qdrant_collection(vector, collection_name):
     return qdrant.search(
         collection_name=collection_name,
@@ -55,11 +73,7 @@ def query_qdrant_collection(vector, collection_name):
     )
 
 def query_all_qdrant(seeds):
-    collections = {
-        "audio_embeddings": [],
-        "lyrics_embeddings": [],
-        "liked_embeddings": []
-    }
+    collections = {"audio_embeddings": [], "lyrics_embeddings": [], "liked_embeddings": []}
 
     # Audio & Lyrics embeddings
     for collection_name in ["audio_embeddings", "lyrics_embeddings"]:
@@ -90,14 +104,14 @@ def query_all_qdrant(seeds):
             })
 
     # Random liked songs (10%)
-    random_liked_results = qdrant.scroll(
+    random_liked = qdrant.scroll(
         collection_name="liked_embeddings",
         scroll_filter=None,
         limit=10,
         with_payload=True
     ).result
 
-    for point in random.sample(random_liked_results, min(10, len(random_liked_results))):
+    for point in random.sample(random_liked, min(10, len(random_liked))):
         payload = point.payload
         collections["liked_embeddings"].append({
             "song_id": payload["song_id"],
@@ -118,18 +132,14 @@ def score_and_deduplicate(results_by_source):
             song_id = song["song_id"]
             weighted_score = song["score"] * weights.get(source, 0)
             if song_id not in song_scores or weighted_score > song_scores[song_id]["score"]:
-                song_scores[song_id] = {
-                    **song,
-                    "score": weighted_score
-                }
+                song_scores[song_id] = {**song, "score": weighted_score}
     return sorted(song_scores.values(), key=lambda x: x["score"], reverse=True)[:25]
 
 # === NAME PLAYLIST ===
 def name_playlist_with_gpt(seed_titles, context):
     prompt = (
         f"You're a music curator. A user is at the {context['location']} "
-        f"during the {context['time_segment']}. Based on these songs: {', '.join(seed_titles)}, "
-        "name the playlist."
+        f"during the {context['time_segment']}. Based on these songs: {', '.join(seed_titles)}, name the playlist."
     )
     response = openai.ChatCompletion.create(
         model="gpt-4",
@@ -167,7 +177,6 @@ def generate_playlist(user_id):
     seed_titles = [song["title"] for song in playlist_songs[:5]]
     playlist_name = name_playlist_with_gpt(seed_titles, context)
 
-    # Print instead of pushing to Firebase
     print(f"\n📀 Playlist: {playlist_name}")
     for i, song in enumerate(playlist_songs, 1):
         print(
@@ -176,6 +185,7 @@ def generate_playlist(user_id):
         )
 
     log_to_db(user_id, playlist_name, playlist_songs, context)
+
 
 if __name__ == "__main__":
     generate_playlist(USER_ID)
