@@ -5,7 +5,7 @@ import numpy as np
 from supabase import create_client
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
-from firebase_admin import messaging, credentials, initialize_app
+#from firebase_admin import messaging, credentials, initialize_app
 
 from weights_embeddings import fetch_context_weights, get_vector_from_qdrant
 
@@ -14,14 +14,14 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-FIREBASE_CREDENTIAL_PATH = os.getenv("FIREBASE_CREDENTIAL_PATH")
+#FIREBASE_CREDENTIAL_PATH = os.getenv("FIREBASE_CREDENTIAL_PATH")
 USER_ID = "test_user"
 
 # === INIT ===
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 qdrant = QdrantClient(host=QDRANT_URL)
 openai.api_key = OPENAI_API_KEY
-initialize_app(credentials.Certificate(FIREBASE_CREDENTIAL_PATH))
+#initialize_app(credentials.Certificate(FIREBASE_CREDENTIAL_PATH))
 
 # === GET CONTEXT ===
 def get_latest_context(user_id):
@@ -64,7 +64,7 @@ def query_all_qdrant(seeds):
                 })
 
     # Liked embeddings - 10% theme-based + 10% random
-    liked_seeds = seeds[:2]  # 2 for mood-based similarity
+    liked_seeds = seeds[:2]  # use 2 for mood-based similarity
     for seed_id in liked_seeds:
         vector = get_vector_from_qdrant(seed_id, "liked_embeddings")
         results = query_qdrant_collection(vector, "liked_embeddings")
@@ -130,20 +130,24 @@ def name_playlist_with_gpt(seed_titles, context):
 
 # === PUSH TO FIREBASE ===
 #def push_to_firebase(playlist_name, songs):
-    message = messaging.Message(
-        data={
-            'playlist_name': playlist_name,
-            'songs': ','.join([s['song_id'] for s in songs])
-        },
-        topic='playlist_update'
-    )
-    messaging.send(message)
+    #message = messaging.Message(
+        #data={
+            #'playlist_name': playlist_name,
+            #'songs': ','.join([s['song_id'] for s in songs])
+        #},
+        #topic='playlist_update'
+    #)
+    #messaging.send(message)
 
 # === LOG TO SUPABASE ===
+import uuid
+
 def log_to_db(user_id, playlist_name, songs, context):
+    playlist_id = str(uuid.uuid4())
     timestamp = datetime.datetime.utcnow().isoformat()
     for rank, song in enumerate(songs):
         supabase.table("personalized_playlists").insert({
+            "playlist_id": playlist_id,
             "user_id": user_id,
             "playlist_name": playlist_name,
             "song_id": song["song_id"],
@@ -166,7 +170,12 @@ def generate_playlist(user_id):
     playlist_songs = score_and_deduplicate(results)
     seed_titles = [song["title"] for song in playlist_songs[:5]]
     playlist_name = name_playlist_with_gpt(seed_titles, context)
-    push_to_firebase(playlist_name, playlist_songs)
+
+    # Print instead of pushing to Firebase
+    print(f"
+📀 Playlist: {playlist_name}")
+    for i, song in enumerate(playlist_songs, 1):
+        print(f"{i}. {song['title']} — {song['artist']} ({song['source']}, score: {round(song['score'], 2)})")    # push_to_firebase(playlist_name, playlist_songs)  # commented out for testing
     log_to_db(user_id, playlist_name, playlist_songs, context)
 
 if __name__ == "__main__":
