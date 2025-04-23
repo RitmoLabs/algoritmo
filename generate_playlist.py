@@ -21,49 +21,71 @@ openai.api_key = OPENAI_API_KEY
 
 # === GET CONTEXT ===
 def get_latest_context(user_id):
-    response = (
-        supabase
-        .table("user_locations")
-        .select("*")
-        .eq("user_id", user_id)
-        .order("timestamp", desc=True)
-        .limit(1)
-        .execute()
-    )
+    response = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
     return response.data[0] if response.data else None
-
-# === FETCH STORED CONTEXT WEIGHTS ===
-def fetch_context_weights_from_db(user_id, context_key):
-    # Assumes you've already generated and stored weights in a Supabase table 'context_weights'
-    response = (
-        supabase
-        .table("context_weights")
-        .select("weights")
-        .eq("user_id", user_id)
-        .eq("context_key", context_key)
-        .limit(1)
-        .execute()
-    )
-    if not response.data:
-        return {}
-    return response.data[0]["weights"]
 
 # === THOMPSON SAMPLING SEEDS ===
 def thompson_sampling_seeds(user_id, context):
-    context_key = f"{context['location']}_{context['time_segment']}"
-    weights = fetch_context_weights_from_db(user_id, context_key)
-    sorted_weights = sorted(weights.items(), key=lambda x: x[1], reverse=True)
-    return [song_id for song_id, _ in sorted_weights[:5]]
+    import numpy as np
+
+    # Context-to-column mapping
+    day_map = {0: "u", 1: "m", 2: "t", 3: "w", 4: "r", 5: "f", 6: "s"}
+    day_column = f"{day_map.get(context['day_of_week_category'], 'm')}_weight"
+
+    context_columns = [
+        f"{context['location_category']}_weight",
+        f"{context['weather_category']}_weight",
+        f"{context['time_of_day_category']}_weight",
+        day_column
+    ]
+
+    # Step 1: Count replays and skips per context column (arm)
+    rewards = {}
+    for column in context_columns:
+        replay_count = (
+            supabase
+            .table("spotify_listening_history")
+            .select("replayed")
+            .eq("user_id", user_id)
+            .gte(column, 0.01)  # only consider non-zero context influence
+            .execute()
+        ).data
+        skip_count = (
+            supabase
+            .table("spotify_listening_history")
+            .select("skipped")
+            .eq("user_id", user_id)
+            .gte(column, 0.01)
+            .execute()
+        ).data
+
+        replays = sum([1 for row in replay_count if row["replayed"] is True])
+        skips = sum([1 for row in skip_count if row["skipped"] is True])
+        rewards[column] = np.random.beta(replays + 1, skips + 1)
+
+    # Step 2: Choose the best context column
+    best_column = max(rewards, key=rewards.get)
+
+    # Step 3: Fetch top songs for user based on that column
+    response = (
+        supabase
+        .table("songs")
+        .select("song_id, " + best_column)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    if not response.data:
+        return []
+
+    sorted_songs = sorted(
+        [(row["song_id"], row.get(best_column, 0.0)) for row in response.data],
+        key=lambda x: x[1],
+        reverse=True
+    )
+
+    return [song_id for song_id, _ in sorted_songs[:5]]
 
 # === QDRANT QUERIES ===
-def get_vector_from_qdrant(item_id, collection_name):
-    point = qdrant.retrieve(
-        collection_name=collection_name,
-        ids=[item_id]
-    ).result[0]
-    return point.vector
-
-
 def query_qdrant_collection(vector, collection_name):
     return qdrant.search(
         collection_name=collection_name,
@@ -73,24 +95,26 @@ def query_qdrant_collection(vector, collection_name):
     )
 
 def query_all_qdrant(seeds):
-    collections = {"audio_embeddings": [], "lyrics_embeddings": [], "liked_embeddings": []}
-
-    # Audio & Lyrics embeddings
-    for collection_name in ["audio_embeddings", "lyrics_embeddings"]:
+    collections = {
+        "audio_embeddings": [],
+        "lyrics_embeddings": [],
+        "liked_embeddings": []
+    }
+    for collection in ["audio_embeddings", "lyrics_embeddings"]:
         for seed_id in seeds:
-            vector = get_vector_from_qdrant(seed_id, collection_name)
-            results = query_qdrant_collection(vector, collection_name)
+            vector = get_vector_from_qdrant(seed_id, collection)
+            results = query_qdrant_collection(vector, collection)
             for hit in results:
-                collections[collection_name].append({
+                collections[collection].append({
                     "song_id": hit.payload["song_id"],
                     "title": hit.payload["title"],
                     "artist": hit.payload["artist"],
                     "score": hit.score,
-                    "source": collection_name
+                    "source": collection
                 })
 
-    # Liked embeddings (mood-based)
-    liked_seeds = seeds[:2]
+    # Liked embeddings - 10% theme-based + 10% random
+    liked_seeds = seeds[:2]  # use 2 for mood-based similarity
     for seed_id in liked_seeds:
         vector = get_vector_from_qdrant(seed_id, "liked_embeddings")
         results = query_qdrant_collection(vector, "liked_embeddings")
@@ -103,21 +127,28 @@ def query_all_qdrant(seeds):
                 "source": "liked_embeddings"
             })
 
-    # Random liked songs (10%)
-    random_liked = qdrant.scroll(
-        collection_name="liked_embeddings",
-        scroll_filter=None,
-        limit=10,
-        with_payload=True
-    ).result
+    # Pull completely random liked songs (10%)
+    random_liked_results = qdrant.scroll(
+    collection_name="liked_embeddings",
+    scroll_filter=None,
+    limit=10,
+    with_payload=True
+).result
 
-    for point in random.sample(random_liked, min(10, len(random_liked))):
-        payload = point.payload
+for point in random.sample(random_liked_results, min(10, len(random_liked_results))):
+    payload = point.payload
+    collections["liked_embeddings"].append({
+        "song_id": payload["song_id"],
+        "title": payload["title"],
+        "artist": payload["artist"],
+        "score": 0.2,
+        "source": "liked_embeddings"
+    })
         collections["liked_embeddings"].append({
-            "song_id": payload["song_id"],
-            "title": payload["title"],
-            "artist": payload["artist"],
-            "score": 0.2,
+            "song_id": song["song_id"],
+            "title": song["title"],
+            "artist": song["artist"],
+            "score": 0.2,  # assign low default score for randoms
             "source": "liked_embeddings"
         })
 
@@ -130,17 +161,17 @@ def score_and_deduplicate(results_by_source):
     for source, songs in results_by_source.items():
         for song in songs:
             song_id = song["song_id"]
-            weighted_score = song["score"] * weights.get(source, 0)
+            weighted_score = song["score"] * weights[source]
             if song_id not in song_scores or weighted_score > song_scores[song_id]["score"]:
-                song_scores[song_id] = {**song, "score": weighted_score}
+                song_scores[song_id] = {
+                    **song,
+                    "score": weighted_score
+                }
     return sorted(song_scores.values(), key=lambda x: x["score"], reverse=True)[:25]
 
 # === NAME PLAYLIST ===
 def name_playlist_with_gpt(seed_titles, context):
-    prompt = (
-        f"You're a music curator. A user is at the {context['location']} "
-        f"during the {context['time_segment']}. Based on these songs: {', '.join(seed_titles)}, name the playlist."
-    )
+    prompt = f"You're a music curator. A user is at the {context['location']} during the {context['time_segment']}. Based on these songs: {', '.join(seed_titles)}, name the playlist."
     response = openai.ChatCompletion.create(
         model="gpt-4",
         messages=[{"role": "user", "content": prompt}]
@@ -148,6 +179,8 @@ def name_playlist_with_gpt(seed_titles, context):
     return response.choices[0].message["content"].strip()
 
 # === LOG TO SUPABASE ===
+import uuid
+
 def log_to_db(user_id, playlist_name, songs, context):
     playlist_id = str(uuid.uuid4())
     timestamp = datetime.datetime.utcnow().isoformat()
@@ -177,15 +210,12 @@ def generate_playlist(user_id):
     seed_titles = [song["title"] for song in playlist_songs[:5]]
     playlist_name = name_playlist_with_gpt(seed_titles, context)
 
-    print(f"\n📀 Playlist: {playlist_name}")
+    # Print instead of pushing to Firebase
+    print(f"
+📀 Playlist: {playlist_name}")
     for i, song in enumerate(playlist_songs, 1):
-        print(
-            f"{i}. {song['title']} — {song['artist']} "
-            f"({song['source']}, score: {round(song['score'], 2)})"
-        )
-
+        print(f"{i}. {song['title']} — {song['artist']} ({song['source']}, score: {round(song['score'], 2)})")    # push_to_firebase(playlist_name, playlist_songs)  # commented out for testing
     log_to_db(user_id, playlist_name, playlist_songs, context)
-
 
 if __name__ == "__main__":
     generate_playlist(USER_ID)
