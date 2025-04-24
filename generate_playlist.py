@@ -24,7 +24,7 @@ def get_latest_context(user_id):
     response = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
     return response.data[0] if response.data else None
 
-# === THOMPSON SAMPLING SEEDS ==
+# === THOMPSON SAMPLING SEEDS ===
 def thompson_sampling_seeds(user_id, context):
     import numpy as np
 
