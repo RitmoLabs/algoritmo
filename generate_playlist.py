@@ -197,7 +197,7 @@ def log_to_db(user_id, playlist_name, songs, context):
             "created_at": timestamp
         }).execute()
 
-# === MAIN ===
+# === MAIN 
 def generate_playlist(user_id):
     context = get_latest_context(user_id)
     if not context:
