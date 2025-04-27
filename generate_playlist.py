@@ -14,7 +14,7 @@ QDRANT_URL = os.getenv("QDRANT_URL")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 USER_ID = "test_user"
 
-# === INIT ====
+# === INIT ===
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 qdrant = QdrantClient(host=QDRANT_URL)
 openai.api_key = OPENAI_API_KEY
