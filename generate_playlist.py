@@ -47,7 +47,7 @@ def thompson_sampling_seeds(user_id, context):
             .table("spotify_listening_history")
             .select("replayed")
             .eq("user_id", user_id)
-            .gte(column, 0.01)  # only consider non-zero 
+            .gte(column, 0.01)  # only consider non-zero context 
             .execute()
         ).data
         skip_count = (
