@@ -1,5 +1,3 @@
-# generate_playlist.py
-
 import os
 import openai
 import datetime
