@@ -5,21 +5,19 @@ import numpy as np
 from supabase import create_client
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
-from firebase_admin import messaging, credentials, initialize_app
+
 
 # === CONFIG ===
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-FIREBASE_CREDENTIAL_PATH = os.getenv("FIREBASE_CREDENTIAL_PATH")
 USER_ID = "test_user"
 
 # === INIT ===
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 qdrant = QdrantClient(host=QDRANT_URL)
 openai.api_key = OPENAI_API_KEY
-initialize_app(credentials.Certificate(FIREBASE_CREDENTIAL_PATH))
 
 # === GET CONTEXT ===
 def get_latest_context(user_id):
@@ -215,7 +213,7 @@ def generate_playlist(user_id):
     print(f"
 📀 Playlist: {playlist_name}")
     for i, song in enumerate(playlist_songs, 1):
-        print(f"{i}. {song['title']} — {song['artist']} ({song['source']}, score: {round(song['score'], 2)})")    # push_to_firebase(playlist_name, playlist_songs)  # commented out for testing
+        print(f"{i}. {song['title']} — {song['artist']} ({song['source']}, score: {round(song['score'], 2)})")    
     log_to_db(user_id, playlist_name, playlist_songs, context)
 
 if __name__ == "__main__":
