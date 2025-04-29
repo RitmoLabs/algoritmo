@@ -1,23 +1,29 @@
+# generate_playlist.py
+
 import os
 import openai
 import datetime
-import uuid
-import random
+import numpy as np
 from supabase import create_client
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
+from firebase_admin import messaging, credentials, initialize_app
+
+from weights_embeddings import fetch_context_weights, get_vector_from_qdrant  # Assumed helper functions
 
 # === CONFIG ===
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-USER_ID = "test_user"
+FIREBASE_CREDENTIAL_PATH = os.getenv("FIREBASE_CREDENTIAL_PATH")
+USER_ID = "demo_user_001"
 
 # === INIT ===
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 qdrant = QdrantClient(host=QDRANT_URL)
 openai.api_key = OPENAI_API_KEY
+initialize_app(credentials.Certificate(FIREBASE_CREDENTIAL_PATH))
 
 # === GET CONTEXT ===
 def get_latest_context(user_id):
@@ -28,10 +34,9 @@ def get_latest_context(user_id):
 def thompson_sampling_seeds(user_id, context):
     import numpy as np
 
-    # Context-to-column mapping
+    # Context columns from user context
     day_map = {0: "u", 1: "m", 2: "t", 3: "w", 4: "r", 5: "f", 6: "s"}
     day_column = f"{day_map.get(context['day_of_week_category'], 'm')}_weight"
-
     context_columns = [
         f"{context['location_category']}_weight",
         f"{context['weather_category']}_weight",
@@ -39,53 +44,53 @@ def thompson_sampling_seeds(user_id, context):
         day_column
     ]
 
-    # Step 1: Count replays and skips per context column (arm)
-    rewards = {}
-    for column in context_columns:
-        replay_count = (
-            supabase
-            .table("spotify_listening_history")
-            .select("replayed")
-            .eq("user_id", user_id)
-            .gte(column, 0.01)  # only consider non-zero context influence 
-            .execute()
-        ).data
-        skip_count = (
-            supabase
-            .table("spotify_listening_history")
-            .select("skipped")
-            .eq("user_id", user_id)
-            .gte(column, 0.01)
-            .execute()
-        ).data
-
-        replays = sum([1 for row in replay_count if row["replayed"] is True])
-        skips = sum([1 for row in skip_count if row["skipped"] is True])
-        rewards[column] = np.random.beta(replays + 1, skips + 1)
-
-    # Step 2: Choose the best context column
-    best_column = max(rewards, key=rewards.get)
-
-    # Step 3: Fetch top songs for user based on that column
+    # Fetch all songs for user
     response = (
         supabase
         .table("songs")
-        .select("song_id, " + best_column)
+        .select("song_id, " + ", ".join(context_columns))
         .eq("user_id", user_id)
         .execute()
     )
-    if not response.data:
-        return []
+    songs = response.data if response.data else []
 
-    sorted_songs = sorted(
-        [(row["song_id"], row.get(best_column, 0.0)) for row in response.data],
-        key=lambda x: x[1],
-        reverse=True
-    )
+    song_rewards = {}
+
+    for song in songs:
+        song_id = song["song_id"]
+
+        # Calculate average context weight for this song (only for existing context columns)
+        context_score = np.mean([
+            song.get(col, 0.0) for col in context_columns
+        ])
+
+        # Pull replay and skip history for this song
+        history = (
+            supabase
+            .table("spotify_listening_history")
+            .select("replayed, skipped")
+            .eq("user_id", user_id)
+            .eq("song_id", song_id)
+            .execute()
+        ).data
+
+        replays = sum([1 for row in history if row["replayed"] is True])
+        skips = sum([1 for row in history if row["skipped"] is True])
+
+        # Beta sample for reward (plus 1 smoothing)
+        song_reward = np.random.beta(replays + 1, skips + 1)
+
+        # Final score combines context fit and song-specific reward
+        final_score = context_score * song_reward
+
+        song_rewards[song_id] = final_score
+
+    # Sort songs by final score descending
+    sorted_songs = sorted(song_rewards.items(), key=lambda x: x[1], reverse=True)
 
     return [song_id for song_id, _ in sorted_songs[:5]]
 
-# === QDRANT QUERIES ==
+# === QDRANT QUERIES ===
 def query_qdrant_collection(vector, collection_name):
     return qdrant.search(
         collection_name=collection_name,
