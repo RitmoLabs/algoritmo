@@ -39,7 +39,7 @@ def thompson_sampling_seeds(user_id, context):
         day_column
     ]
 
-    # Step 1: Count replays and skips per context column (arm)
+    # Step 1: Count replays and skips per context column (the arm)
     rewards = {}
     for column in context_columns:
         replay_count = (
