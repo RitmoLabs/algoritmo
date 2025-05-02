@@ -143,12 +143,12 @@ for point in random.sample(random_liked_results, min(10, len(random_liked_result
         "score": 0.2,
         "source": "liked_embeddings"
     })
-        collections["liked_embeddings"].append({
-            "song_id": song["song_id"],
-            "title": song["title"],
-            "artist": song["artist"],
-            "score": 0.2,  # assign low default score for randoms
-            "source": "liked_embeddings"
+    collections["liked_embeddings"].append({
+        "song_id": song["song_id"],
+        "title": song["title"],
+        "artist": song["artist"],
+        "score": 0.2,  # assign low default score for randoms
+        "source": "liked_embeddings"
         })
 
     return collections
