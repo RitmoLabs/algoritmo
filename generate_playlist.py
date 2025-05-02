@@ -151,7 +151,7 @@ for point in random.sample(random_liked_results, min(10, len(random_liked_result
         "source": "liked_embeddings"
         })
 
-    return collections
+        return collections
 
 # === SCORE AND DEDUPLICATE ===
 def score_and_deduplicate(results_by_source):
@@ -210,8 +210,7 @@ def generate_playlist(user_id):
     playlist_name = name_playlist_with_gpt(seed_titles, context)
 
     # Print instead of pushing to Firebase
-    print(f"
-📀 Playlist: {playlist_name}")
+    print(f"📀 Playlist: {playlist_name}")
     for i, song in enumerate(playlist_songs, 1):
         print(f"{i}. {song['title']} — {song['artist']} ({song['source']}, score: {round(song['score'], 2)})")    
     log_to_db(user_id, playlist_name, playlist_songs, context)
