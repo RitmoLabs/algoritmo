@@ -84,7 +84,7 @@ def thompson_sampling_seeds(user_id, context):
 
     return [song_id for song_id, _ in sorted_songs[:5]]
 
-# === QDRANT QUERIES == 
+# === QDRANT QUERIES ===
 def query_qdrant_collection(vector, collection_name):
     return qdrant.search(
         collection_name=collection_name,
