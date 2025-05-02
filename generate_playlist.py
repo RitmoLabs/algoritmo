@@ -136,22 +136,22 @@ def query_all_qdrant(seeds):
 
     # Liked embeddings (mood-based)
     for sid in seeds[:2]:
-    try:
+        try:
         # Use the seed's vector from audio_vectors (where it exists)
-        vec = get_vector_from_qdrant(sid, "audio_vectors")
-        results = query_qdrant_collection(vec, "liked_vectors")
-        for hit in results:
-            payload = hit.payload
-            collections["liked_embeddings"].append({
-                "song_id": payload["song_id"],
-                "title": payload.get("song_name"),
-                "artist": payload.get("artist"),
-                "score": hit.score,
-                "source": "liked_embeddings"
-            })
-    except ValueError:
-        print(f"⚠️ Skipping seed {sid} — vector not found in audio_vectors.")
-        continue
+            vec = get_vector_from_qdrant(sid, "audio_vectors")
+            results = query_qdrant_collection(vec, "liked_vectors")
+            for hit in results:
+                payload = hit.payload
+                collections["liked_embeddings"].append({
+                    "song_id": payload["song_id"],
+                    "title": payload.get("song_name"),
+                    "artist": payload.get("artist"),
+                    "score": hit.score,
+                    "source": "liked_embeddings"
+                })
+        except ValueError:
+            print(f"⚠️ Skipping seed {sid} — vector not found in audio_vectors.")
+            continue
 
     # Random liked songs (10%)
     random_liked_results = qdrant.scroll(
