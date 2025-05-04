@@ -6,15 +6,11 @@ import numpy as np
 from supabase import create_client
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
-from dotenv import load_dotenv
 
-load_dotenv()
-
-# === CONFIG ===
+# === CONFIG
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 QDRANT_URL = os.getenv("QDRANT_URL")
-QDRANT_API_KEY   = os.getenv("QDRANT_API_KEY")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 USER_ID = "test_user"
 
@@ -104,23 +100,35 @@ def thompson_sampling_seeds(user_id, context):
 
 # === QDRANT QUERIES ===
 def query_qdrant_collection(vector, collection_name):
+    """
+    Perform a vector search on the specified collection.
+    If the collection has a non-default vector field name (e.g. "lyrics"), specify it here.
+    """
+    # Map collections to their vector field names if non-default
+    vector_name_map = {
+        "lyrics_vectors": "lyrics",
+        # add more if needed, e.g. "liked_vectors": "liked"
+    }
+    vector_name = vector_name_map.get(collection_name)
+
     return qdrant.search(
         collection_name=collection_name,
         query_vector=vector,
+        vector_name=vector_name,
         limit=15,
-        search_params=qdrant_models.SearchParams(hnsw_ef=128, exact=False)
+        search_params=qdrant_models.SearchParams(hnsw_ef=128, exact=False),
+        with_payload=True
     )
-
 
 def query_all_qdrant(seeds):
     collections = {
-        "audio_vectors": [],
-        "lyrics_vectors": [],
-        "liked_vectors": []
+        "audio_embeddings": [],
+        "lyrics_embeddings": [],
+        "liked_embeddings": []
     }
 
     # Audio & Lyrics similarity
-    for col in ["audio_vectors", "lyrics_vectors"]:
+    for col in ["audio_embeddings", "lyrics_embeddings"]:
         for sid in seeds:
             vec = get_vector_from_qdrant(sid, col)
             results = query_qdrant_collection(vec, col)
@@ -136,45 +144,40 @@ def query_all_qdrant(seeds):
 
     # Liked embeddings (mood-based)
     for sid in seeds[:2]:
-        try:
-        # Use the seed's vector from audio_vectors (where it exists)
-            vec = get_vector_from_qdrant(sid, "audio_vectors")
-            results = query_qdrant_collection(vec, "liked_vectors")
-            for hit in results:
-                payload = hit.payload
-                collections["liked_embeddings"].append({
-                    "song_id": payload["song_id"],
-                    "title": payload.get("song_name"),
-                    "artist": payload.get("artist"),
-                    "score": hit.score,
-                    "source": "liked_embeddings"
-                })
-        except ValueError:
-            print(f"⚠️ Skipping seed {sid} — vector not found in audio_vectors.")
-            continue
+        vec = get_vector_from_qdrant(sid, "liked_embeddings")
+        results = query_qdrant_collection(vec, "liked_embeddings")
+        for hit in results:
+            payload = hit.payload
+            collections["liked_embeddings"].append({
+                "song_id": payload["song_id"],
+                "title": payload.get("song_name"),
+                "artist": payload.get("artist"),
+                "score": hit.score,
+                "source": "liked_embeddings"
+            })
 
     # Random liked songs (10%)
     random_liked_results = qdrant.scroll(
-        collection_name="liked_vectors",
+        collection_name="liked_embeddings",
         scroll_filter=None,
         limit=10,
         with_payload=True
     ).result
     for point in random_liked_results[:10]:
         payload = point.payload
-        collections["liked_vectors"].append({
+        collections["liked_embeddings"].append({
             "song_id": payload["song_id"],
             "title": payload.get("song_name"),
             "artist": payload.get("artist"),
             "score": 0.2,
-            "source": "liked_vectors"
+            "source": "liked_embeddings"
         })
 
     return collections
 
 # === SCORE AND DEDUPLICATE ===
 def score_and_deduplicate(results_by_source):
-    weights = {"audio_vectors": 0.4, "lyrics_vectors": 0.4, "liked_vectors": 0.1}
+    weights = {"audio_embeddings": 0.4, "lyrics_embeddings": 0.4, "liked_embeddings": 0.1}
     song_scores = {}
     for source, songs in results_by_source.items():
         for s in songs:
