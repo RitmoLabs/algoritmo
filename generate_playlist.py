@@ -161,16 +161,16 @@ def generate_playlist(user_id):
     exploit_slice = take_unique(sorted(buckets["liked_vectors"], key=lambda x: -x["score"]), 2)
 
     # 4) random from liked_vectors
-    all_liked = qdrant.scroll(
+    all_liked, _ = qdrant.scroll(
         collection_name="liked_vectors",
         scroll_filter=None,
         limit=1000,
         with_payload=True
-    ).result
+    )
     rand_pts = random.sample(all_liked, 2)
     random_slice = [{
-        "song_id": pt.payload["song_id"],
-        "title":   pt.payload.get("song_name"),
+        "song_id": pt.payload["song_id"] or pt.payload.get("spotify_id"),
+        "title":   pt.payload.get("song_name") or pt.payload.get("track_name"),
         "artist":  pt.payload.get("artist"),
         "score":   0.0,
         "source":  "liked_vectors"
