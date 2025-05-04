@@ -40,9 +40,7 @@ def create_collection():
     if COLLECTION_NAME not in existing_collections:
         qdrant.recreate_collection(
             collection_name=COLLECTION_NAME,
-            vectors_config={
-                "lyrics": VectorParams(size=384, distance=Distance.COSINE),
-            }
+            vectors_config=VectorParams(size=384, distance=Distance.COSINE)
         )
         print(f"✅ Qdrant collection '{COLLECTION_NAME}' created.")
 
@@ -115,7 +113,7 @@ def insert_into_qdrant(song, lyric_vec):
         points=[
             PointStruct(
                 id=point_id,
-                vector={"lyrics": lyric_vec.tolist()},
+                vector=lyric_vec.tolist(),
                 payload={
                     "track_name": song["name"],
                     "artist": song["artist"],
