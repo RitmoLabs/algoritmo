@@ -1,4 +1,9 @@
 import os
+from dotenv import load_dotenv
+
+# 1) Load .env before anything else
+load_dotenv()
+
 import hashlib
 import openai
 import datetime
@@ -8,15 +13,16 @@ from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
 
 # === CONFIG ===
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-QDRANT_URL = os.getenv("QDRANT_URL")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-USER_ID = "test_user"
+SUPABASE_URL     = os.getenv("SUPABASE_URL")
+SUPABASE_KEY     = os.getenv("SUPABASE_KEY")
+QDRANT_URL       = os.getenv("QDRANT_URL")
+QDRANT_API_KEY   = os.getenv("QDRANT_API_KEY")
+OPENAI_API_KEY   = os.getenv("OPENAI_API_KEY")
+USER_ID          = "test_user"
 
 # === INIT ===
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
-qdrant = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
+qdrant   = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
 openai.api_key = OPENAI_API_KEY
 
 # === HELPER: FETCH VECTOR BY SONG_ID ===
@@ -122,13 +128,13 @@ def query_qdrant_collection(vector, collection_name):
 
 def query_all_qdrant(seeds):
     collections = {
-        "audio_embeddings": [],
-        "lyrics_embeddings": [],
-        "liked_embeddings": []
+        "audio_vectors": [],
+        "lyrics_vectors": [],
+        "liked_vectors": []
     }
 
     # Audio & Lyrics similarity
-    for col in ["audio_embeddings", "lyrics_embeddings"]:
+    for col in ["audio_vectors", "lyrics_vectors"]:
         for sid in seeds:
             vec = get_vector_from_qdrant(sid, col)
             results = query_qdrant_collection(vec, col)
@@ -144,40 +150,40 @@ def query_all_qdrant(seeds):
 
     # Liked embeddings (mood-based)
     for sid in seeds[:2]:
-        vec = get_vector_from_qdrant(sid, "liked_embeddings")
-        results = query_qdrant_collection(vec, "liked_embeddings")
+        vec = get_vector_from_qdrant(sid, "liked_vectors")
+        results = query_qdrant_collection(vec, "liked_vectors")
         for hit in results:
             payload = hit.payload
-            collections["liked_embeddings"].append({
+            collections["liked_vectors"].append({
                 "song_id": payload["song_id"],
                 "title": payload.get("song_name"),
                 "artist": payload.get("artist"),
                 "score": hit.score,
-                "source": "liked_embeddings"
+                "source": "liked_vectors"
             })
 
     # Random liked songs (10%)
     random_liked_results = qdrant.scroll(
-        collection_name="liked_embeddings",
+        collection_name="liked_vectors",
         scroll_filter=None,
         limit=10,
         with_payload=True
     ).result
     for point in random_liked_results[:10]:
         payload = point.payload
-        collections["liked_embeddings"].append({
+        collections["liked_vectors"].append({
             "song_id": payload["song_id"],
             "title": payload.get("song_name"),
             "artist": payload.get("artist"),
             "score": 0.2,
-            "source": "liked_embeddings"
+            "source": "liked_vectors"
         })
 
     return collections
 
 # === SCORE AND DEDUPLICATE ===
 def score_and_deduplicate(results_by_source):
-    weights = {"audio_embeddings": 0.4, "lyrics_embeddings": 0.4, "liked_embeddings": 0.1}
+    weights = {"audio_vectors": 0.4, "lyrics_vectors": 0.4, "liked_vectors": 0.1}
     song_scores = {}
     for source, songs in results_by_source.items():
         for s in songs:
