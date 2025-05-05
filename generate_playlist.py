@@ -169,7 +169,7 @@ def generate_playlist(user_id):
     )
     rand_pts = random.sample(all_liked, 2)
     random_slice = [{
-        "song_id": pt.payload["song_id"] or pt.payload.get("spotify_id"),
+        "song_id": pt.payload.get("song_id") or pt.payload.get("spotify_id"),
         "title":   pt.payload.get("song_name") or pt.payload.get("track_name"),
         "artist":  pt.payload.get("artist"),
         "score":   0.0,
@@ -195,17 +195,17 @@ def generate_playlist(user_id):
         f"during the {ctx['time_of_day_category']}. Based on these seed songs: "
         f"{', '.join(seed_titles)}, name a playlist."
     )
-    resp = openai.ChatCompletion.create(
-        model="gpt-4",
+    resp = openai.chat.completions.create(
+        model="gpt-4.1",
         messages=[{"role":"user","content":prompt}]
     )
-    playlist_name = resp.choices[0].message["content"].strip()
+    playlist_name = resp.choices[0].message.content.strip()
 
     print(f"\n📀 Playlist: {playlist_name}")
     for i, entry in enumerate(final, 1):
         print(f"{i}. {entry['title']} — {entry['artist']} ({entry['source']})")
 
-    # write to Supabase
+    # write to Supa
     import uuid
     pid = str(uuid.uuid4())
     ts  = datetime.datetime.utcnow().isoformat()
