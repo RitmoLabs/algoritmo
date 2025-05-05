@@ -205,7 +205,7 @@ def generate_playlist(user_id):
     for i, entry in enumerate(final, 1):
         print(f"{i}. {entry['title']} — {entry['artist']} ({entry['source']})")
 
-    # write to Supaba
+    # write to Supabas
     import uuid
     pid = str(uuid.uuid4())
     ts  = datetime.datetime.utcnow().isoformat()
