@@ -1,13 +1,5 @@
-# =============================
-# Dockerfile for OpenL3 Audio Embeddings
-# =============================
-
-# =============================
-# Dockerfile for OpenL3 + SpotDL Embedding
-# =============================
-
 # Dockerfile for Audio Embeddings with OpenL3 and SpotDL
-# Dockerfile for Audio Embeddings with OpenL3 and SpotDL
+
 FROM python:3.9-slim
 
 # ---- Install system dependencies ----
