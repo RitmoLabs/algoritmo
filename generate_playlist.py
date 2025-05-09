@@ -101,7 +101,7 @@ def thompson_sampling_seeds(user_id, context):
         reward  = np.random.beta(replays+1, skips+1)
         rewards[sid] = ctx_score * reward
 
-    # top 5 seed
+    # top 5 seeds
     sorted_sids = sorted(rewards.items(), key=lambda x: x[1], reverse=True)
     return [sid for sid,_ in sorted_sids[:5]]
 
