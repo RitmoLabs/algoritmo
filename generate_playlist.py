@@ -68,7 +68,7 @@ def get_latest_context(user_id):
 
 def thompson_sampling_seeds(user_id, context):
     import numpy as np
-    # build context‐specific column n
+    # build context‐specific column na
     day_map = {0:"u",1:"m",2:"t",3:"w",4:"r",5:"f",6:"s"}
     day_col = f"{day_map.get(context['day_of_week_category'],'m')}_weight"
     cols = [
