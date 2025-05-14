@@ -77,7 +77,7 @@ def thompson_sampling_seeds(user_id, context):
         f"{context['time_of_day_category'].lower()}_weight",
         day_col
     ]
-    # fetch only those columns plus song_i
+    # fetch only those columns plus song_id
     sel = "song_id, " + ", ".join(cols)
     resp = supabase.table("songs").select(sel).eq("user_id", user_id).execute()
     songs = resp.data or []
