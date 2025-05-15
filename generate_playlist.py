@@ -10,7 +10,7 @@ from postgrest.exceptions import APIError
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qdrant_models
 
-# 1) Load environment first
+# 1) Load environment firs
 load_dotenv()
 
 # 2) Monkey‐patch Supabase APIError to accept string bodies
