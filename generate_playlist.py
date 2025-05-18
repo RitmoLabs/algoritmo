@@ -145,7 +145,7 @@ def generate_playlist(user_id):
                     "source":  col
                 })
 
-    # 3) dedupe + take quote
+    # 3) dedupe + take quota
     def take_unique(hits, n):
         seen = set(); out = []
         for x in hits:
@@ -160,7 +160,7 @@ def generate_playlist(user_id):
     lyric_slice = take_unique(sorted(buckets["lyrics_vectors"],  key=lambda x: -x["score"]), 8)
     exploit_slice = take_unique(sorted(buckets["liked_vectors"], key=lambda x: -x["score"]), 2)
 
-    # 4) random from liked_vectors
+    # 4) random from liked_
     all_liked, _ = qdrant.scroll(
         collection_name="liked_vectors",
         scroll_filter=None,
