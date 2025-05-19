@@ -171,7 +171,7 @@ for _, song_row in songs_df.iterrows():
 
 print(f"Updated weights for {len(weights_to_update)} songs in Supabase.")
 
-# --- 4. Generate lyrics embeddings ----
+# --- 4. Generate lyrics embeddings ---
 model_lyrics = SentenceTransformer("all-mpnet-base-v2")
 lyrics_vectors = []
 
