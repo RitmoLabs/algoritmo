@@ -176,7 +176,7 @@ def generate_playlist(user_id):
         "source":  "liked_vectors"
     } for pt in rand_pts]
 
-    # 5) combine & final dedupe/truncate t
+    # 5) combine & final dedupe/truncate to
     combined = audio_slice + lyric_slice + exploit_slice + random_slice
     final = []
     seen = set()
