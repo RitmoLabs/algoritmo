@@ -176,7 +176,7 @@ def generate_playlist(user_id):
         "source":  "liked_vectors"
     } for pt in rand_pts]
 
-    # 5) combine & final dedupe/truncate 
+    # 5) combine & final dedupe/truncate t
     combined = audio_slice + lyric_slice + exploit_slice + random_slice
     final = []
     seen = set()
@@ -188,7 +188,7 @@ def generate_playlist(user_id):
         if len(final) == 20:
             break
 
-    # 6) name & log
+    # 6) name & log 
     seed_titles = [x["title"] for x in final[:5]]
     prompt = (
         f"You're a music curator. A user is at the {ctx['location_category']} "
