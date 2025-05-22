@@ -145,7 +145,7 @@ def generate_playlist(user_id):
                     "source":  col
                 })
 
-    # 3) dedupe + take 
+    # 3) dedupe + take q
     def take_unique(hits, n):
         seen = set(); out = []
         for x in hits:
