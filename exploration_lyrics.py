@@ -63,6 +63,7 @@ def get_liked_tracks():
 
 def get_featured_tracks():
     print("🔍 Fetching featured playlists...")
+    featured = sp.featured_playlists(country='US', limit=5)
     results = []
     playlists = sp.featured_playlists(limit=5)["playlists"]["items"]
     for pl in playlists:
