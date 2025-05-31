@@ -45,21 +45,7 @@ def create_collection():
         print(f"✅ Qdrant collection '{COLLECTION_NAME}' created.")
 
 # --- FETCH LIKED SONGS FROM SPOTIFY ---
-def get_liked_songs(limit=50):
-    results = []
-    offset = 0
-    while True:
-        page = sp.current_user_saved_tracks(limit=limit, offset=offset)
-        items = page.get("items", [])
-        if not items:
-            break
-        results.extend(items)
-        offset += limit
-    return [{
-        "id": item["track"]["id"],
-        "name": item["track"]["name"],
-        "artist": item["track"]["artists"][0]["name"]
-    } for item in results]
+
 
 # --- FETCH LYRICS VIA GENIUS ---
 def get_lyrics(title, artist):
