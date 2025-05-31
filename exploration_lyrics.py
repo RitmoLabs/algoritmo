@@ -23,7 +23,7 @@ COLLECTION_NAME = "exploration_lyrics"
 
 # --- SETUP ---
 sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
-    scope="user-library-read",
+    scope = "user-library-read user-read-private",
     client_id=SPOTIFY_CLIENT_ID,
     client_secret=SPOTIFY_CLIENT_SECRET,
     redirect_uri=SPOTIFY_REDIRECT_URI
