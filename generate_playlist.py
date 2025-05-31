@@ -188,7 +188,7 @@ def generate_playlist(user_id):
         if len(final) == 20:
             break
 
-    # 6) name & log tit
+    # 6) name & log titl
     seed_titles = [x["title"] for x in final[:5]]
     prompt = (
         f"You're a music curator. A user is at the {ctx['location_category']} "
