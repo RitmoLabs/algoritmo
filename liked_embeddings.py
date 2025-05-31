@@ -44,7 +44,7 @@ def create_collection():
         )
         print(f"✅ Qdrant collection '{COLLECTION_NAME}' created.")
 
-# --- FETCH LIKED SONGS FROM SPOTIFY ---
+# --- FETCH EXPLORATION SONGS FROM SPOTIFY ---
 
 
 # --- FETCH LYRICS VIA GENIUS ---
