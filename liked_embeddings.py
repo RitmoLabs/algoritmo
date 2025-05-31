@@ -45,7 +45,43 @@ def create_collection():
         print(f"✅ Qdrant collection '{COLLECTION_NAME}' created.")
 
 # --- FETCH EXPLORATION SONGS FROM SPOTIFY ---
+def get_songs_to_explore(limit=50):
+    songs = []
 
+    # --- 1. Liked Songs ---
+    liked = sp.current_user_saved_tracks(limit=limit)["items"]
+    for item in liked:
+        track = item["track"]
+        songs.append({
+            "id": track["id"],
+            "name": track["name"],
+            "artist": track["artists"][0]["name"]
+        })
+
+    # --- 2. New Releases ---
+    new_releases = sp.new_releases(limit=limit)["albums"]["items"]
+    for album in new_releases:
+        for track in sp.album_tracks(album["id"])["items"]:
+            songs.append({
+                "id": track["id"],
+                "name": track["name"],
+                "artist": track["artists"][0]["name"]
+            })
+
+    # --- 3. Featured Playlists ---
+    playlists = sp.featured_playlists()["playlists"]["items"]
+    for playlist in playlists[:3]:  # Limit to 3 playlists
+        tracks = sp.playlist_tracks(playlist["id"])["items"]
+        for item in tracks:
+            track = item["track"]
+            songs.append({
+                "id": track["id"],
+                "name": track["name"],
+                "artist": track["artists"][0]["name"]
+            })
+
+    print(f"🎧 Total songs to explore: {len(songs)}")
+    return songs
 
 # --- FETCH LYRICS VIA GENIUS ---
 def get_lyrics(title, artist):
