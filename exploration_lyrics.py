@@ -110,7 +110,7 @@ def get_lyrics(title, artist):
         return "\n".join([c.get_text(separator="\n").strip() for c in containers])
     return ""
 
-# --- VECTOR INSERTION --
+# --- VECTOR INSERTION ---
 def embed_lyrics(lyrics):
     return lyrics_model.encode(lyrics)
 
