@@ -160,7 +160,7 @@ def generate_playlist(user_id):
     lyric_slice = take_unique(sorted(buckets["lyrics_vectors"],  key=lambda x: -x["score"]), 8)
     exploit_slice = take_unique(sorted(buckets["liked_vectors"], key=lambda x: -x["score"]), 2)
 
-    # 4) random fro liked_vectors
+    # 4) random fro liked_v
     all_liked, _ = qdrant.scroll(
         collection_name="liked_vectors",
         scroll_filter=None,
