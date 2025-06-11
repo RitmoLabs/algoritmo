@@ -4,10 +4,12 @@ from typing import List, Dict
 import json
 
 # --- SETUP ---
-SUPABASE_URL = "https://your-project.supabase.co"
-SUPABASE_KEY = "your-supabase-key"
-GROQ_API_KEY = "your-groq-api-key"
-SPOTIFY_TOKEN = "your-spotify-access-token"
+load_dotenv()
+
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+SPOTIFY_TOKEN = os.getenv("SPOTIFY_TOKEN")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
