@@ -1,3 +1,4 @@
+import os
 import requests
 from dotenv import load_dotenv
 from supabase import create_client, Client
@@ -21,7 +22,7 @@ def get_current_context():
 
 # --- STEP 2: Get top weighted songs for context ---
 def get_top_songs(context, top_n=20):
-    songs = supabase.table("songs").select("title, artist, home_weight, sunny_weight, t_weight, morning_weight") \
+    songs = supabase.table("songs").select("song_name, artist, m_weight, t_weight, w_weight, r_weight, f_weight, s_weight, u_weight, nice_weight, gloomy_weight, cold_weight, home_weight, gym_weight, commute_weight") \
         .eq("user_id", context["user_id"]).execute().data
 
     def context_score(song):
