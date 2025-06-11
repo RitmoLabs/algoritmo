@@ -25,8 +25,24 @@ def get_top_songs(context, top_n=20):
     songs = supabase.table("songs").select("song_name, artist, m_weight, t_weight, w_weight, r_weight, f_weight, s_weight, u_weight, nice_weight, gloomy_weight, cold_weight, home_weight, gym_weight, commute_weight") \
         .eq("user_id", context["user_id"]).execute().data
 
-    def context_score(song):
-        return (
+def context_score(song):
+    def safe_get(key):
+        val = song.get(key)
+        return val if isinstance(val, (int, float)) else 0
+
+    day_prefix_map = {
+        "Monday": "m_weight",
+        "Tuesday": "t_weight",
+        "Wednesday": "w_weight",
+        "Thursday": "r_weight",
+        "Friday": "f_weight",
+        "Saturday": "s_weight",
+        "Sunday": "u_weight"
+    }
+
+    day_weight_column = day_prefix_map.get(context["day_of_week"], "")
+
+    return (
             song.get(f"{context['location']}_weight", 0) +
             song.get(f"{context['weather']}_weight", 0) +
             song.get(f"{context['day_of_week'][0].lower()}_weight", 0) +
@@ -131,7 +147,7 @@ if __name__ == "__main__":
         raise ValueError("❌ No songs found in songs table for this user. Aborting.")
     print(f"✅ Retrieved {len(top_songs)} songs with context weights:")
     for song in top_songs:
-        print(f"  - {song['title']} by {song['artist']}")
+        print(f"  - {song['cong_name']} by {song['artist']}")
 
     print("\n🧠 STEP 3: Building Groq prompt...")
     prompt = build_prompt(context, top_songs)
@@ -143,7 +159,7 @@ if __name__ == "__main__":
         print("✅ Groq response parsed successfully.")
         print("🎵 Seed songs returned:")
         for s in groq_result['seed_songs']:
-            print(f"  - {s['title']} by {s['artist']}")
+            print(f"  - {s['song_name']} by {s['artist']}")
         print("🎯 Dominant commonality:", groq_result['dominant_commonality'])
         print("📝 Reason:", groq_result['reason'])
     except Exception as e:
