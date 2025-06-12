@@ -178,7 +178,7 @@ if __name__ == "__main__":
         raise ValueError("❌ No songs found in songs table for this user. Aborting.")
     print(f"✅ Retrieved {len(top_songs)} songs with context weights:")
     for song in top_songs:
-        print(f"  - {song['cong_name']} by {song['artist']}")
+        print(f"  - {song['song_name']} by {song['artist']}")
 
     print("\n🧠 STEP 3: Building Groq prompt...")
     prompt = build_prompt(context, top_songs)
