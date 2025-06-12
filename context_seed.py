@@ -21,6 +21,16 @@ def get_current_context():
     return res.data[0] if res.data else None
 
 # --- STEP 2: Get top weighted songs for context ---
+print("🔎 Checking for songs with user_id:", context["user_id"])
+
+test = supabase.table("songs").select("*").execute().data
+print(f"📊 Total songs in DB: {len(test)}")
+
+test_user_songs = supabase.table("songs").select("*").eq("user_id", context["user_id"]).execute().data
+print(f"🎯 Songs found for '{context['user_id']}':", len(test_user_songs))
+if test_user_songs:
+    print("🧪 Example:", test_user_songs[0])
+    
 def get_top_songs(context, top_n=20):
     songs = supabase.table("songs").select("song_name, artist, m_weight, t_weight, w_weight, r_weight, f_weight, s_weight, u_weight, nice_weight, gloomy_weight, cold_weight, home_weight, gym_weight, commute_weight") \
         .eq("user_id", context["user_id"]).execute().data
@@ -43,10 +53,10 @@ def context_score(song):
     day_weight_column = day_prefix_map.get(context["day_of_week"], "")
 
     return (
-            song.get(f"{context['location']}_weight", 0) +
-            song.get(f"{context['weather']}_weight", 0) +
-            song.get(f"{context['day_of_week'][0].lower()}_weight", 0) +
-            song.get(f"{context['time_of_day']}_weight", 0)
+            song.get(f"{context['location_category']}_weight", 0) +
+            song.get(f"{context['weather_category']}_weight", 0) +
+            song.get(f"{context['day_of_week_category'][0].lower()}_weight", 0) +
+            song.get(f"{context['time_of_day_category']}_weight", 0)
         )
 
     sorted_songs = sorted(songs, key=lambda s: context_score(s), reverse=True)
