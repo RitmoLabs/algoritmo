@@ -21,11 +21,15 @@ def get_current_context():
     return res.data[0] if res.data else None
 
 # --- STEP 2: Get top weighted songs for context ---
+context = get_current_context()
+
 print("🔎 Checking for songs with user_id:", context["user_id"])
 
+# Check total songs
 test = supabase.table("songs").select("*").execute().data
 print(f"📊 Total songs in DB: {len(test)}")
 
+# Check songs for current user
 test_user_songs = supabase.table("songs").select("*").eq("user_id", context["user_id"]).execute().data
 print(f"🎯 Songs found for '{context['user_id']}':", len(test_user_songs))
 if test_user_songs:
