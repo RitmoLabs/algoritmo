@@ -17,53 +17,63 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 # --- STEP 1: Get current context ---
 def get_current_context():
-    res = supabase.table("user_locations").select("*").order("timestamp", desc=True).limit(1).execute()
+    res = (
+        supabase
+        .table("user_locations")
+        .select("*")
+        .order("timestamp", desc=True)
+        .limit(1)
+        .execute()
+    )
     return res.data[0] if res.data else None
 
 # --- STEP 2: Get top weighted songs for context ---
-context = get_current_context()
-
-print("🔎 Checking for songs with user_id:", context["user_id"])
-
-# Check total songs
-test = supabase.table("songs").select("*").execute().data
-print(f"📊 Total songs in DB: {len(test)}")
-
-# Check songs for current user
-test_user_songs = supabase.table("songs").select("*").eq("user_id", context["user_id"]).execute().data
-print(f"🎯 Songs found for '{context['user_id']}':", len(test_user_songs))
-if test_user_songs:
-    print("🧪 Example:", test_user_songs[0])
-    
 def get_top_songs(context, top_n=20):
-    songs = supabase.table("songs").select("song_name, artist, m_weight, t_weight, w_weight, r_weight, f_weight, s_weight, u_weight, nice_weight, gloomy_weight, cold_weight, home_weight, gym_weight, commute_weight") \
-        .eq("user_id", context["user_id"]).execute().data
+    # fetch all songs for this user, errors will raise
+    try:
+        result = (
+            supabase
+            .table("songs")
+            .select(
+                "song_name, artist, "
+                "m_weight, t_weight, w_weight, r_weight, f_weight, s_weight, u_weight, "
+                "nice_weight, gloomy_weight, cold_weight, "
+                "home_weight, gym_weight, commute_weight"
+            )
+            .eq("user_id", context["user_id"])
+            .execute()
+        )
+    except Exception as e:
+        raise RuntimeError(f"Supabase query failed: {e}")
 
-def context_score(song):
-    def safe_get(key):
-        val = song.get(key)
-        return val if isinstance(val, (int, float)) else 0
+    songs = result.data or []
+    if not songs:
+        return []
 
-    day_prefix_map = {
-        "Monday": "m_weight",
-        "Tuesday": "t_weight",
-        "Wednesday": "w_weight",
-        "Thursday": "r_weight",
-        "Friday": "f_weight",
-        "Saturday": "s_weight",
-        "Sunday": "u_weight"
-    }
+    # define scoring function
+    def context_score(song):
+        def w(col):
+            v = song.get(col)
+            return v if isinstance(v, (int, float)) else 0
 
-    day_weight_column = day_prefix_map.get(context["day_of_week"], "")
-
-    return (
-            song.get(f"{context['location_category']}_weight", 0) +
-            song.get(f"{context['weather_category']}_weight", 0) +
-            song.get(f"{context['day_of_week_category'][0].lower()}_weight", 0) +
-            song.get(f"{context['time_of_day_category']}_weight", 0)
+        day_map = {
+            "Monday":    "m_weight",
+            "Tuesday":   "t_weight",
+            "Wednesday": "w_weight",
+            "Thursday":  "r_weight",
+            "Friday":    "f_weight",
+            "Saturday":  "s_weight",
+            "Sunday":    "u_weight",
+        }
+        return (
+            w(f"{context['location_category']}_weight") +
+            w(f"{context['weather_category']}_weight") +
+            w(day_map.get(context["day_of_week"], "")) +
+            w(f"{context['time_of_day_category']}_weight")
         )
 
-    sorted_songs = sorted(songs, key=lambda s: context_score(s), reverse=True)
+    # sort & return top N
+    sorted_songs = sorted(songs, key=context_score, reverse=True)
     return sorted_songs[:top_n]
 
 # --- STEP 3: Build Groq prompt ---
@@ -113,13 +123,21 @@ def search_spotify_track(title: str, artist: str) -> str:
     query = f"{title} {artist}"
     headers = {"Authorization": f"Bearer {SPOTIFY_TOKEN}"}
 
-    res = requests.get("https://api.spotify.com/v1/search", params={"q": query, "type": "track", "limit": 3}, headers=headers)
+    res = requests.get(
+        "https://api.spotify.com/v1/search",
+        params={"q": query, "type": "track", "limit": 3},
+        headers=headers
+    )
     tracks = res.json().get("tracks", {}).get("items", [])
     for t in tracks:
         if artist.lower() in t["artists"][0]["name"].lower():
             return t["id"]
 
-    res2 = requests.get("https://api.spotify.com/v1/search", params={"q": title, "type": "track", "limit": 5}, headers=headers)
+    res2 = requests.get(
+        "https://api.spotify.com/v1/search",
+        params={"q": title, "type": "track", "limit": 5},
+        headers=headers
+    )
     fallback_tracks = res2.json().get("tracks", {}).get("items", [])
     for ft in fallback_tracks:
         if artist.lower() in ft["artists"][0]["name"].lower():
@@ -138,7 +156,6 @@ def expand_playlist(groq_response: Dict):
         prompt = f"Give me 20 songs with similar lyrical themes or messages to these songs:\n{titles}"
         similar = query_groq(prompt)
         return seeds, similar
-
     else:
         playlist_tracks = []
         for song in seeds:
