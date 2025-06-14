@@ -87,7 +87,7 @@ Weather: {context['weather_category']}
 Day of Week: {context['day_of_week']}
 Time of Day: {context['time_of_day_category']}
 
-And based on these 20 songs the user previously enjoyed:
+And based on these songs the user previously enjoyed:
 {song_list}
 
 Suggest 5 new songs that would match this context and be similar in theme or vibe.
