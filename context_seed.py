@@ -78,14 +78,14 @@ def get_top_songs(context, top_n=20):
 
 # --- STEP 3: Build Groq prompt ---
 def build_prompt(context, top_songs: List[Dict]):
-    song_list = "\n".join([f"- '{s['title']}' by {s['artist']}" for s in top_songs])
+    song_list = "\n".join([f"- '{s['song_name']}' by {s['artist']}" for s in top_songs])
     prompt = f"""
 You are a music expert. Based on the following context:
 
-Location: {context['location']}
-Weather: {context['weather']}
+Location: {context['location_category']}
+Weather: {context['weather_category']}
 Day of Week: {context['day_of_week']}
-Time of Day: {context['time_of_day']}
+Time of Day: {context['time_of_day_category']}
 
 And based on these 20 songs the user previously enjoyed:
 {song_list}
@@ -96,7 +96,7 @@ Then, tell me what the 5 songs have most in common: lyrics, audio, mood, or genr
 Return this format:
 {{
   "seed_songs": [
-    {{ "title": "...", "artist": "..." }},
+    {{ "song_name": "...", "artist": "..." }},
     ...
   ],
   "dominant_commonality": "...",
@@ -118,9 +118,9 @@ def query_groq(prompt: str) -> Dict:
     res = requests.post("https://api.groq.com/v1/chat/completions", json=payload, headers=headers)
     return json.loads(res.json()["choices"][0]["message"]["content"])
 
-# --- Fallback: search track with title + artist or just title ---
-def search_spotify_track(title: str, artist: str) -> str:
-    query = f"{title} {artist}"
+# --- Fallback: search track with song_name + artist or just song_name ---
+def search_spotify_track(song_name: str, artist: str) -> str:
+    query = f"{song_name} {artist}"
     headers = {"Authorization": f"Bearer {SPOTIFY_TOKEN}"}
 
     res = requests.get(
@@ -135,7 +135,7 @@ def search_spotify_track(title: str, artist: str) -> str:
 
     res2 = requests.get(
         "https://api.spotify.com/v1/search",
-        params={"q": title, "type": "track", "limit": 5},
+        params={"q": song_name, "type": "track", "limit": 5},
         headers=headers
     )
     fallback_tracks = res2.json().get("tracks", {}).get("items", [])
@@ -143,7 +143,7 @@ def search_spotify_track(title: str, artist: str) -> str:
         if artist.lower() in ft["artists"][0]["name"].lower():
             return ft["id"]
 
-    print(f"⚠️ Could not find track for: {title} by {artist}")
+    print(f"⚠️ Could not find track for: {song_name} by {artist}")
     return None
 
 # --- STEP 5: Expand playlist based on commonality ---
@@ -152,17 +152,29 @@ def expand_playlist(groq_response: Dict):
     seeds = groq_response["seed_songs"]
 
     if commonality == "lyrics":
-        titles = "\n".join([f"- '{s['title']}' by {s['artist']}" for s in seeds])
-        prompt = f"Give me 20 songs with similar lyrical themes or messages to these songs:\n{titles}"
-        similar = query_groq(prompt)
-        return seeds, similar
+        # STEP 5A: Use Groq to return 20 songs with similar lyrical themes
+        song_names = "\n".join([f"- '{s['song_name']}' by {s['artist']}" for s in seeds])
+        prompt = f"Give me 20 songs with similar lyrical themes or messages to these songs:\n{song_names}"
+        lyrically_similar = query_groq(prompt)
+
+        # STEP 5B: Now find audio-matching songs from these 20 (via Deezer or OpenL3)
+        final_recommendations = []
+        for song in lyrically_similar:
+            deezer_matches = search_deezer_by_audio(song["song_name"], song["artist"])
+            if deezer_matches:
+                final_recommendations.append(deezer_matches[0])  # Or use ranking logic
+
+        return seeds, final_recommendations
+
     else:
-        playlist_tracks = []
+        # STEP 5C: Find audio-similar songs based on the seed songs directly
+        audio_expansion = []
         for song in seeds:
-            track_id = search_spotify_track(song['title'], song['artist'])
-            if track_id:
-                playlist_tracks.append(track_id)
-        return seeds, playlist_tracks
+            deezer_matches = search_deezer_by_audio(song["song_name"], song["artist"])
+            if deezer_matches:
+                audio_expansion.append(deezer_matches[0])  # Choose top match
+
+        return seeds, audio_expansion
 
 # --- MAIN ---
 if __name__ == "__main__":
@@ -200,12 +212,12 @@ if __name__ == "__main__":
     seeds, playlist_expansion = expand_playlist(groq_result)
     print("✅ Seeds confirmed:")
     for s in seeds:
-        print(f"  - {s['title']} by {s['artist']}")
+        print(f"  - {s['song_name']} by {s['artist']}")
 
     if isinstance(playlist_expansion, list) and isinstance(playlist_expansion[0], dict):
         print("\n🎧 Lyrical expansion (Groq-generated songs):")
         for s in playlist_expansion:
-            print(f"  - {s.get('title', 'Unknown')} by {s.get('artist', 'Unknown')}")
+            print(f"  - {s.get('song_name', 'Unknown')} by {s.get('artist', 'Unknown')}")
     elif isinstance(playlist_expansion, list):
         print("\n🎧 Audio expansion (Spotify track IDs):")
         for tid in playlist_expansion:
