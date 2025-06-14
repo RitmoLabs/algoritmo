@@ -146,7 +146,7 @@ def search_spotify_track(song_name: str, artist: str) -> str:
     print(f"⚠️ Could not find track for: {song_name} by {artist}")
     return None
 
-# --- STEP 5: Expand playlist based on commonality --
+# --- STEP 5: Expand playlist based on commonality ---
 def expand_playlist(groq_response: Dict):
     commonality = groq_response["dominant_commonality"]
     seeds = groq_response["seed_songs"]
