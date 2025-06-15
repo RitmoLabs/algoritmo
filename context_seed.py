@@ -107,7 +107,7 @@ Return this format:
 """
     return prompt
 
-# --- STEP 4: Send to Groq ---
+# --- Send to Groq ---
 def query_groq(prompt: str) -> Dict:
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
