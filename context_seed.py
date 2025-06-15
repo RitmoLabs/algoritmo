@@ -148,35 +148,8 @@ def search_spotify_track(song_name: str, artist: str) -> str:
     print(f"⚠️ Could not find track for: {song_name} by {artist}")
     return None
 
-# --- STEP 5: Expand playlist based on commonality ---
-def expand_playlist(groq_response: Dict):
-    commonality = groq_response["dominant_commonality"]
-    seeds = groq_response["seed_songs"]
+# --- POOL 3: New releases ---
 
-    if commonality == "lyrics":
-        # STEP 5A: Use Groq to return 20 songs with similar lyrical themes
-        song_names = "\n".join([f"- '{s['song_name']}' by {s['artist']}" for s in seeds])
-        prompt = f"Give me 20 songs with similar lyrical themes or messages to these songs:\n{song_names}"
-        lyrically_similar = query_groq(prompt)
-
-        # STEP 5B: Now find audio-matching songs from these 20 (via Deezer or OpenL3)
-        final_recommendations = []
-        for song in lyrically_similar:
-            deezer_matches = search_deezer_by_audio(song["song_name"], song["artist"])
-            if deezer_matches:
-                final_recommendations.append(deezer_matches[0])  # Or use ranking logic
-
-        return seeds, final_recommendations
-
-    else:
-        # STEP 5C: Find audio-similar songs based on the seed songs directly
-        audio_expansion = []
-        for song in seeds:
-            deezer_matches = search_deezer_by_audio(song["song_name"], song["artist"])
-            if deezer_matches:
-                audio_expansion.append(deezer_matches[0])  # Choose top match
-
-        return seeds, audio_expansion
 
 # --- MAIN ---
 if __name__ == "__main__":
