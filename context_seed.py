@@ -118,12 +118,23 @@ def query_groq(prompt: str) -> dict:
         "model": "llama3-70b-8192",
         "messages": [{"role": "user", "content": prompt}]
     }
-    res = requests.post("https://api.groq.com/openai/v1/chat/completions", json=payload, headers=headers)
+    url = "https://api.groq.com/openai/v1/chat/completions"
+
+    res = requests.post(url, json=payload, headers=headers)
+    raw = res.json()
+
+    print("📦 Raw Groq response:\n", json.dumps(raw, indent=2))
 
     try:
-        raw_json = res.json()
-        print("📦 Raw Groq response:\n", json.dumps(raw_json, indent=2))
-        return json.loads(raw_json["choices"][0]["message"]["content"])
+        # 👇 this extracts the assistant's raw string reply
+        raw_content = raw["choices"][0]["message"]["content"]
+
+        # 👇 now extract the embedded JSON inside that reply
+        start = raw_content.find("{")
+        json_string = raw_content[start:]
+        parsed_result = json.loads(json_string)
+
+        return parsed_result
     except Exception as e:
         print(f"❌ Failed to parse Groq response: {e}")
         return {}
