@@ -15,7 +15,7 @@ SPOTIFY_TOKEN = os.getenv("SPOTIFY_TOKEN")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- STEP 1: Get current context ---
+# --- POOL 1: Get current context ---
 def get_current_context():
     res = (
         supabase
@@ -27,7 +27,6 @@ def get_current_context():
     )
     return res.data[0] if res.data else None
 
-# --- STEP 2: Get top weighted songs for context ---
 def get_top_songs(context, top_n=20):
     # fetch all songs for this user, errors will raise
     try:
@@ -76,7 +75,7 @@ def get_top_songs(context, top_n=20):
     sorted_songs = sorted(songs, key=context_score, reverse=True)
     return sorted_songs[:top_n]
 
-# --- STEP 3: Build Groq prompt ---
+# --- POOL 2: Build Groq prompt ---
 def build_prompt(context, top_songs: List[Dict]):
     song_list = "\n".join([f"- '{s['song_name']}' by {s['artist']}" for s in top_songs])
     prompt = f"""
