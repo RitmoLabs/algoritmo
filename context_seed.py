@@ -89,8 +89,9 @@ Time of Day: {context['time_of_day_category']}
 And based on these songs the user previously enjoyed:
 {song_list}
 
-Suggest 5 new songs that would match this context and be similar in theme or vibe.
-Then, tell me what the 5 songs have most in common: lyrics, audio, mood, or genre.
+Tell me what the songs have most in common: lyrics/theme, audio/mood/genre.
+If it's lyrics/theme, suggest 100 new songs that would match this context and be similar in theme or vibe.
+
 
 Return this format:
 {{
