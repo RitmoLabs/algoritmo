@@ -16,6 +16,23 @@ SPOTIFY_TOKEN = os.getenv("SPOTIFY_TOKEN")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+# --- Groq string → parsed list of songs ---
+def parse_groq_recommendations(raw_text: str) -> list:
+    pattern = r'\d+\.\s+"(.+?)"\s+by\s+(.+?)(?:\\n|$)'
+    matches = re.findall(pattern, raw_text)
+    parsed = [{"song_name": song.strip(), "artist": artist.strip()} for song, artist in matches]
+    print(f"✅ Parsed {len(parsed)} Groq recommendations.")
+    return parsed
+
+# --- Spotify lookup ---
+def enrich_with_spotify_ids(recs: list, delay: float = 0.25) -> list:
+    enriched = []
+    for rec in recs:
+        track_id = search_spotify_track(rec["song_name"], rec["artist"])
+        enriched.append({**rec, "track_id": track_id})
+        time.sleep(delay)
+    return enriched
+
 # --- POOL 1: Context-based seeds ---
 def get_current_context():
     res = (
