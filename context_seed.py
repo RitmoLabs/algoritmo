@@ -119,6 +119,8 @@ def query_groq(prompt: str) -> Dict:
         "messages": [{"role": "user", "content": prompt}]
     }
     res = requests.post("https://api.groq.com/v1/chat/completions", json=payload, headers=headers)
+    print("RAW RESPONSE:\n", res.text)
+    res = requests.post("https://api.groq.com/v1/chat/completions", json=payload, headers=headers)
     return json.loads(res.json()["choices"][0]["message"]["content"])
 
 # --- Fallback: search track with song_name + artist or just song_name ---
@@ -208,28 +210,66 @@ def get_new_releases_from_seed_artists(seed_songs, spotify_token, max_per_artist
 
 # --- MAIN ---
 if __name__ == "__main__":
-    print("\n Running end-to-end playlist pipeline...\n")
-
-    # STEP 1: Context
+    print("\n🔍 STEP 1: Getting current context from Supabase...")
     context = get_current_context()
     if not context:
-        raise ValueError("❌ No context found in user_locations.")
-    
-    # STEP 2: Pool 1
-    seed_songs = get_top_songs(context)
-    if not seed_songs:
-        raise ValueError("❌ No top songs found for current context.")
+        raise ValueError("❌ No context found in user_locations. Aborting.")
+    print("✅ Current context:\n", json.dumps(context, indent=2))
 
-    # STEP 3: Pool 2
-    prompt = build_prompt(context, seed_songs)
-    groq_result = query_groq(prompt)
+    print("\n🔍 STEP 2: Fetching top context-weighted songs...")
+    top_songs = get_top_songs(context)
+    if not top_songs:
+        raise ValueError("❌ No songs found in songs table for this user. Aborting.")
+    print(f"✅ Retrieved {len(top_songs)} songs with context weights:")
+    for song in top_songs:
+        print(f"  - {song['song_name']} by {song['artist']}")
 
-    # STEP 4: Pool 3
-    new_releases = get_new_releases_from_seed_artists(seed_songs, SPOTIFY_TOKEN)
+    print("\n🧠 STEP 3: Building Groq prompt...")
+    prompt = build_prompt(context, top_songs)
+    print("✅ Prompt preview:\n", prompt[:500], "...\n")
 
-    # STEP 5: Final checkpoint
-    print("\n🎯 STEP 5: Final pipeline checkpoint...")
-    print(f"✅ Pool 1 (seed songs): {len(seed_songs)}")
-    print(f"✅ Pool 2 (Groq recommendations): {len(groq_result.get('recommended_songs', []) or [])}")
-    print(f"✅ Pool 3 (new releases): {len(new_releases)}")
-    print("✅ Pipeline complete. Ready for embeddings and playlist creation.\n")
+    print("\n📡 STEP 4: Querying Groq...")
+    try:
+        groq_result = query_groq(prompt)
+        print("✅ Groq response parsed successfully.")
+
+        # Defensive fallback
+        seed_songs = groq_result.get("seed_songs", [])
+        recommended_songs = groq_result.get("recommended_songs", [])
+
+        print("🎵 Seed songs returned:")
+        for s in seed_songs:
+            print(f"  - {s['song_name']} by {s['artist']}")
+
+        print("🎯 Dominant commonality:", groq_result.get("dominant_commonality", "N/A"))
+        print("📝 Reason:", groq_result.get("reason", "N/A"))
+
+    except Exception as e:
+        print("❌ Failed to parse Groq response:", e)
+        groq_result = {}
+        seed_songs = []
+        recommended_songs = []
+
+    print("\n📂 STEP 5: Reviewing exploration pools...")
+
+    # Pool 1: Context-weighted seeds
+    print(f"\n🌱 Pool 1 (seed songs): {len(top_songs)}")
+    for s in top_songs:
+        print(f"  - {s['song_name']} by {s['artist']}")
+
+    # Pool 2: Groq-based
+    if recommended_songs:
+        print(f"\n🔍 Pool 2 (Groq recommendations): {len(recommended_songs)}")
+        for s in recommended_songs[:10]:
+            print(f"  - {s['song_name']} by {s['artist']}")
+    else:
+        print("\n⚠️ Pool 2 is missing or incomplete.")
+
+    # Pool 3: New releases
+    print("\n🆕 Pool 3: New releases from seed artists:")
+    new_releases = get_new_releases_from_seed_artists(seed_songs or top_songs, SPOTIFY_TOKEN)
+    if new_releases:
+        for s in new_releases:
+            print(f"  - {s['song_name']} by {s['artist']}")
+    else:
+        print("⚠️ No new releases found.")
