@@ -16,14 +16,6 @@ SPOTIFY_TOKEN = os.getenv("SPOTIFY_TOKEN")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- Groq string → parsed list of songs ---
-def parse_groq_recommendations(raw_text: str) -> list:
-    pattern = r'\d+\.\s+"(.+?)"\s+by\s+(.+?)(?:\\n|$)'
-    matches = re.findall(pattern, raw_text)
-    parsed = [{"song_name": song.strip(), "artist": artist.strip()} for song, artist in matches]
-    print(f"✅ Parsed {len(parsed)} Groq recommendations.")
-    return parsed
-
 # --- Spotify lookup ---
 def enrich_with_spotify_ids(recs: list, delay: float = 0.25) -> list:
     enriched = []
@@ -143,10 +135,10 @@ def query_groq(prompt: str) -> dict:
     print("📦 Raw Groq response:\n", json.dumps(raw, indent=2))
 
     try:
-        # 👇 this extracts the assistant's raw string reply
+        # this extracts the assistant's raw string reply
         raw_content = raw["choices"][0]["message"]["content"]
 
-        # 👇 now extract the embedded JSON inside that reply
+        # now extract the embedded JSON inside that reply
         start = raw_content.find("{")
         json_string = raw_content[start:]
         parsed_result = json.loads(json_string)
@@ -262,9 +254,21 @@ if __name__ == "__main__":
     print("✅ Prompt preview:\n", prompt[:500], "...\n")
 
     print("\n📡 STEP 4: Querying Groq...")
-    try:
-        groq_result = query_groq(prompt)
-        print("✅ Groq response parsed successfully.")
+    groq_result = query_groq(prompt)
+    # STEP 4B: Process Groq response
+    if groq_result:
+        try:
+            pool2_songs = groq_result.get("recommended_songs_lyrics_theme", [])
+            pool2_songs = enrich_with_spotify_ids(pool2_songs)
+
+        print("🎧 Pool 2 (Groq recommendations):")
+        for song in pool2_songs[:5]:
+            print(f"  - {song['song_name']} by {song['artist']} (ID: {song.get('track_id')})")
+
+        except Exception as e:
+        print(f"❌ Failed to parse Groq response: {e}")
+    else:
+    print("⚠️ Groq response was empty.")
 
         # Defensive fallback
         seed_songs = groq_result.get("seed_songs", [])
