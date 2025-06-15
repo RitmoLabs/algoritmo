@@ -5,6 +5,7 @@ from supabase import create_client, Client
 from typing import List, Dict
 import json
 import requests
+import time
 
 # --- SETUP ---
 load_dotenv()
@@ -104,7 +105,7 @@ If it's lyrics/theme, suggest 100 new songs that would match this context and be
 If it's audio/mood/genre, suggest 100 new songs that would match this context and be similar to seed songs in audio/mood/genre.
 If it's balanced, suggest 50 new songs that would match this context and be similar to seed songs in lyrics/theme and 50 new songs that would match this context and be similar to seed songs in audio/mood/genre.
 
-
+IMPORTANT: please respond with only the JSON object—no additional text, no markdown fences, no ellipses.
 Return this format:
 {{
   "seed_songs": [
@@ -135,14 +136,10 @@ def query_groq(prompt: str) -> dict:
     print("📦 Raw Groq response:\n", json.dumps(raw, indent=2))
 
     try:
-        # this extracts the assistant's raw string reply
         raw_content = raw["choices"][0]["message"]["content"]
-
-        # now extract the embedded JSON inside that reply
         start = raw_content.find("{")
         json_string = raw_content[start:]
         parsed_result = json.loads(json_string)
-
         return parsed_result
     except Exception as e:
         print(f"❌ Failed to parse Groq response: {e}")
@@ -182,9 +179,7 @@ def get_new_releases_from_seed_artists(seed_songs, spotify_token, max_per_artist
     For each artist in the seed_songs list, get their latest album or single releases.
     Limit the total pool to around 10 songs.
     """
-    headers = {
-        "Authorization": f"Bearer {spotify_token}"
-    }
+    headers = {"Authorization": f"Bearer {spotify_token}"}
     new_release_songs = []
     seen_tracks = set()
 
@@ -192,12 +187,8 @@ def get_new_releases_from_seed_artists(seed_songs, spotify_token, max_per_artist
         artist_name = seed["artist"]
 
         # 1. Search for the artist to get their Spotify artist ID
-        search_url = f"https://api.spotify.com/v1/search"
-        params = {
-            "q": artist_name,
-            "type": "artist",
-            "limit": 1
-        }
+        search_url = "https://api.spotify.com/v1/search"
+        params = {"q": artist_name, "type": "artist", "limit": 1}
         r = requests.get(search_url, headers=headers, params=params)
         items = r.json().get("artists", {}).get("items", [])
         if not items:
@@ -206,11 +197,7 @@ def get_new_releases_from_seed_artists(seed_songs, spotify_token, max_per_artist
 
         # 2. Get the artist’s albums/singles
         albums_url = f"https://api.spotify.com/v1/artists/{artist_id}/albums"
-        params = {
-            "include_groups": "album,single",
-            "limit": max_per_artist,
-            "market": "US"
-        }
+        params = {"include_groups": "album,single", "limit": max_per_artist, "market": "US"}
         r = requests.get(albums_url, headers=headers, params=params)
         albums = r.json().get("items", [])
 
@@ -255,37 +242,36 @@ if __name__ == "__main__":
 
     print("\n📡 STEP 4: Querying Groq...")
     groq_result = query_groq(prompt)
+    seed_songs = []
+    recommended_songs = []
+
     # STEP 4B: Process Groq response
     if groq_result:
         try:
             pool2_songs = groq_result.get("recommended_songs_lyrics_theme", [])
             pool2_songs = enrich_with_spotify_ids(pool2_songs)
 
-        print("🎧 Pool 2 (Groq recommendations):")
-        for song in pool2_songs[:5]:
-            print(f"  - {song['song_name']} by {song['artist']} (ID: {song.get('track_id')})")
+            print("🎧 Pool 2 (Groq recommendations):")
+            for song in pool2_songs[:5]:
+                print(f"  - {song['song_name']} by {song['artist']} (ID: {song.get('track_id')})")
+
+            seed_songs = groq_result.get("seed_songs", [])
+            recommended_songs = groq_result.get("recommended_songs", [])
+
+            print("🎵 Seed songs returned:")
+            for s in seed_songs:
+                print(f"  - {s['song_name']} by {s['artist']}")
+
+            print("🎯 Dominant commonality:", groq_result.get("dominant_commonality", "N/A"))
+            print("📝 Reason:", groq_result.get("reason", "N/A"))
 
         except Exception as e:
-        print(f"❌ Failed to parse Groq response: {e}")
+            print(f"❌ Failed to parse Groq response: {e}")
+            groq_result = {}
+            seed_songs = []
+            recommended_songs = []
     else:
-    print("⚠️ Groq response was empty.")
-
-        # Defensive fallback
-        seed_songs = groq_result.get("seed_songs", [])
-        recommended_songs = groq_result.get("recommended_songs", [])
-
-        print("🎵 Seed songs returned:")
-        for s in seed_songs:
-            print(f"  - {s['song_name']} by {s['artist']}")
-
-        print("🎯 Dominant commonality:", groq_result.get("dominant_commonality", "N/A"))
-        print("📝 Reason:", groq_result.get("reason", "N/A"))
-
-    except Exception as e:
-        print("❌ Failed to parse Groq response:", e)
-        groq_result = {}
-        seed_songs = []
-        recommended_songs = []
+        print("⚠️ Groq response was empty.")
 
     print("\n📂 STEP 5: Reviewing exploration pools...")
 
