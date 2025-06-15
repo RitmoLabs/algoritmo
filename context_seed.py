@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from supabase import create_client, Client
 from typing import List, Dict
 import json
+import requests
 
 # --- SETUP ---
 load_dotenv()
@@ -15,7 +16,7 @@ SPOTIFY_TOKEN = os.getenv("SPOTIFY_TOKEN")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- POOL 1: Get current context ---
+# --- POOL 1: Context-based seeds ---
 def get_current_context():
     res = (
         supabase
@@ -75,7 +76,7 @@ def get_top_songs(context, top_n=20):
     sorted_songs = sorted(songs, key=context_score, reverse=True)
     return sorted_songs[:top_n]
 
-# --- POOL 2: Build Groq prompt ---
+# --- POOL 2: Groq 100 ---
 def build_prompt(context, top_songs: List[Dict]):
     song_list = "\n".join([f"- '{s['song_name']}' by {s['artist']}" for s in top_songs])
     prompt = f"""
@@ -149,55 +150,86 @@ def search_spotify_track(song_name: str, artist: str) -> str:
     return None
 
 # --- POOL 3: New releases ---
+def get_new_releases_from_seed_artists(seed_songs, spotify_token, max_per_artist=2):
+    """
+    For each artist in the seed_songs list, get their latest album or single releases.
+    Limit the total pool to around 10 songs.
+    """
+    headers = {
+        "Authorization": f"Bearer {spotify_token}"
+    }
+    new_release_songs = []
+    seen_tracks = set()
 
+    for seed in seed_songs:
+        artist_name = seed["artist"]
+
+        # 1. Search for the artist to get their Spotify artist ID
+        search_url = f"https://api.spotify.com/v1/search"
+        params = {
+            "q": artist_name,
+            "type": "artist",
+            "limit": 1
+        }
+        r = requests.get(search_url, headers=headers, params=params)
+        items = r.json().get("artists", {}).get("items", [])
+        if not items:
+            continue
+        artist_id = items[0]["id"]
+
+        # 2. Get the artist’s albums/singles
+        albums_url = f"https://api.spotify.com/v1/artists/{artist_id}/albums"
+        params = {
+            "include_groups": "album,single",
+            "limit": max_per_artist,
+            "market": "US"
+        }
+        r = requests.get(albums_url, headers=headers, params=params)
+        albums = r.json().get("items", [])
+
+        for album in albums:
+            album_id = album["id"]
+            album_tracks_url = f"https://api.spotify.com/v1/albums/{album_id}/tracks"
+            r = requests.get(album_tracks_url, headers=headers)
+            tracks = r.json().get("items", [])
+            for track in tracks:
+                track_key = (track["name"], artist_name)
+                if track_key not in seen_tracks:
+                    new_release_songs.append({
+                        "song_name": track["name"],
+                        "artist": artist_name,
+                        "spotify_id": track["id"]
+                    })
+                    seen_tracks.add(track_key)
+                    if len(new_release_songs) >= 10:
+                        return new_release_songs
+
+    return new_release_songs
 
 # --- MAIN ---
 if __name__ == "__main__":
-    print("\n🔍 STEP 1: Getting current context from Supabase...")
+    print("\n Running end-to-end playlist pipeline...\n")
+
+    # STEP 1: Context
     context = get_current_context()
     if not context:
-        raise ValueError("❌ No context found in user_locations. Aborting.")
-    print("✅ Current context:\n", json.dumps(context, indent=2))
+        raise ValueError("❌ No context found in user_locations.")
+    
+    # STEP 2: Pool 1
+    seed_songs = get_top_songs(context)
+    if not seed_songs:
+        raise ValueError("❌ No top songs found for current context.")
 
-    print("\n🔍 STEP 2: Fetching top context-weighted songs...")
-    top_songs = get_top_songs(context)
-    if not top_songs:
-        raise ValueError("❌ No songs found in songs table for this user. Aborting.")
-    print(f"✅ Retrieved {len(top_songs)} songs with context weights:")
-    for song in top_songs:
-        print(f"  - {song['song_name']} by {song['artist']}")
+    # STEP 3: Pool 2
+    prompt = build_prompt(context, seed_songs)
+    groq_result = query_groq(prompt)
 
-    print("\n🧠 STEP 3: Building Groq prompt...")
-    prompt = build_prompt(context, top_songs)
-    print("✅ Prompt preview:\n", prompt[:500], "...\n")
+    # STEP 4: Pool 3
+    new_releases = get_new_releases_from_seed_artists(seed_songs, SPOTIFY_TOKEN)
 
-    print("\n📡 STEP 4: Querying Groq...")
-    try:
-        groq_result = query_groq(prompt)
-        print("✅ Groq response parsed successfully.")
-        print("🎵 Seed songs returned:")
-        for s in groq_result['seed_songs']:
-            print(f"  - {s['song_name']} by {s['artist']}")
-        print("🎯 Dominant commonality:", groq_result['dominant_commonality'])
-        print("📝 Reason:", groq_result['reason'])
-    except Exception as e:
-        raise ValueError(f"❌ Failed to parse Groq response: {e}")
-
-    print("\n📂 STEP 5: Expanding playlist...")
-    seeds, playlist_expansion = expand_playlist(groq_result)
-    print("✅ Seeds confirmed:")
-    for s in seeds:
-        print(f"  - {s['song_name']} by {s['artist']}")
-
-    if isinstance(playlist_expansion, list) and isinstance(playlist_expansion[0], dict):
-        print("\n🎧 Lyrical expansion (Groq-generated songs):")
-        for s in playlist_expansion:
-            print(f"  - {s.get('song_name', 'Unknown')} by {s.get('artist', 'Unknown')}")
-    elif isinstance(playlist_expansion, list):
-        print("\n🎧 Audio expansion (Spotify track IDs):")
-        for tid in playlist_expansion:
-            print(f"  - {tid}")
-    else:
-        raise ValueError("❌ Playlist expansion returned an unknown format.")
-
-    print("\n✅ End-to-end pipeline test complete.")
+    # STEP 5: Final checkpoint
+    print("\n🎯 STEP 5: Final pipeline checkpoint...")
+    print(f"✅ Pool 1 (seed songs): {len(seed_songs)}")
+    print(f"✅ Pool 2 (Groq recommendations): {len(groq_result.get('recommended_songs', []) or [])}")
+    print(f"✅ Pool 3 (new releases): {len(new_releases)}")
+    print("✅ Pipeline complete. Ready for embeddings and playlist creation.\n")
