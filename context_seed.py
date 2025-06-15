@@ -109,7 +109,7 @@ Return this format:
     return prompt
 
 # --- Send to Groq ---
-def query_groq(prompt: str) -> Dict:
+def query_groq(prompt: str) -> dict:
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json"
@@ -118,10 +118,15 @@ def query_groq(prompt: str) -> Dict:
         "model": "llama3-70b-8192",
         "messages": [{"role": "user", "content": prompt}]
     }
-    res = requests.post("https://api.groq.com/v1/chat/completions", json=payload, headers=headers)
-    print("RAW RESPONSE:\n", res.text)
-    res = requests.post("https://api.groq.com/v1/chat/completions", json=payload, headers=headers)
-    return json.loads(res.json()["choices"][0]["message"]["content"])
+    res = requests.post("https://api.groq.com/openai/v1/chat/completions", json=payload, headers=headers)
+
+    try:
+        raw_json = res.json()
+        print("📦 Raw Groq response:\n", json.dumps(raw_json, indent=2))
+        return json.loads(raw_json["choices"][0]["message"]["content"])
+    except Exception as e:
+        print(f"❌ Failed to parse Groq response: {e}")
+        return {}
 
 # --- Fallback: search track with song_name + artist or just song_name ---
 def search_spotify_track(song_name: str, artist: str) -> str:
