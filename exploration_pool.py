@@ -107,7 +107,7 @@ If it's balanced, suggest 50 new songs that would match this context and be simi
 
 Return this format, only the JSON object—no additional text, no markdown fences, no ellipses:
 {{
-  "suggested_songs": [
+  "recommended_songs": [
     {{ "song_name": "...", "artist": "..." }},
     ...
   ],
