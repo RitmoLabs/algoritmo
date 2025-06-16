@@ -105,15 +105,14 @@ If it's lyrics/theme, suggest 100 new songs that would match this context and be
 If it's audio/mood/genre, suggest 100 new songs that would match this context and be similar to seed songs in audio/mood/genre.
 If it's balanced, suggest 50 new songs that would match this context and be similar to seed songs in lyrics/theme and 50 new songs that would match this context and be similar to seed songs in audio/mood/genre.
 
-IMPORTANT: please respond with only the JSON object—no additional text, no markdown fences, no ellipses.
-Return this format:
+Return this format, only the JSON object—no additional text, no markdown fences, no ellipses:
 {{
-  "seed_songs": [
+  "suggested_songs": [
     {{ "song_name": "...", "artist": "..." }},
     ...
   ],
-  "dominant_commonality": "...",
-  "reason": "..."
+  "dominant_commonality": "determine if most songs are similar by their lyrics/theme or audio/mood/genre.  Or if there is a mix of lyrics/theme similarity and audio/mood/genre similarity",
+  "reason": "determine why exactly the songs are similar"
 }}
 """
     return prompt
