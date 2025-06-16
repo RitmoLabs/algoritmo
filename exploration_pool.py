@@ -101,9 +101,9 @@ And based on these songs the user previously enjoyed:
 {song_list}
 
 Tell me what the songs have most in common: lyrics/theme, audio/mood/genre.
-If it's lyrics/theme, suggest 100 new songs that would match this context and be similar to seed songs in lyrics/theme.
-If it's audio/mood/genre, suggest 100 new songs that would match this context and be similar to seed songs in audio/mood/genre.
-If it's balanced, suggest 50 new songs that would match this context and be similar to seed songs in lyrics/theme and 50 new songs that would match this context and be similar to seed songs in audio/mood/genre.
+If it's lyrics/theme, suggest exactly 100 new songs that would match this context and be similar to seed songs in lyrics/theme.
+If it's audio/mood/genre, suggest exactly 100 new songs that would match this context and be similar to seed songs in audio/mood/genre.
+If it's balanced, suggest exactly 50 new songs that would match this context and be similar to seed songs in lyrics/theme and exactly 50 new songs that would match this context and be similar to seed songs in audio/mood/genre.
 
 Return this format, only the JSON object—no additional text, no markdown fences, no ellipses:
 {{
