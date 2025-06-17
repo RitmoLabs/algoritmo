@@ -90,20 +90,15 @@ def get_top_songs(context, top_n=20):
 def build_prompt(context, top_songs: List[Dict]):
     song_list = "\n".join([f"- '{s['song_name']}' by {s['artist']}" for s in top_songs])
     prompt = f"""
-You are a music expert. Based on the following context:
-
-Location: {context['location_category']}
-Weather: {context['weather_category']}
-Day of Week: {context['day_of_week']}
-Time of Day: {context['time_of_day_category']}
-
-And based on these songs the user previously enjoyed:
+You are a music expert. Based on these songs the user previously enjoyed:
 {song_list}
 
 Tell me what the songs have most in common: lyrics/theme, audio/mood/genre.
-If it's lyrics/theme, suggest exactly 100 new songs that would match this context and be similar to seed songs in lyrics/theme.
-If it's audio/mood/genre, suggest exactly 100 new songs that would match this context and be similar to seed songs in audio/mood/genre.
-If it's balanced, suggest exactly 50 new songs that would match this context and be similar to seed songs in lyrics/theme and exactly 50 new songs that would match this context and be similar to seed songs in audio/mood/genre.
+If it's lyrics/theme, suggest exactly 100 new songs that would be similar to seed songs in lyrics/theme.
+If it's audio/mood/genre, suggest exactly 100 new songs that would be similar to seed songs in audio/mood/genre.
+If it's balanced, suggest exactly 50 new songs that would be similar to seed songs in lyrics/theme and exactly 50 new songs that would match this context and be similar to seed songs in audio/mood/genre.
+
+IMPORTANT: Ensure you're not compiling a bunch of random songs.  Stay true to genre/audio.  Example, rap when most of the recs are moody pop/R&B songs is a no.    
 
 Return this format, only the JSON object—no additional text, no markdown fences, no ellipses:
 {{
@@ -287,7 +282,7 @@ if __name__ == "__main__":
     else:
         print("\n⚠️ Pool 2 is missing or incomplete.")
 
-    # Pool 3: New releases
+    # Pool 3: New rele
     print("\n🆕 Pool 3: New releases from seed artists:")
     new_releases = get_new_releases_from_seed_artists(seed_songs or top_songs, SPOTIFY_TOKEN)
     if new_releases:
