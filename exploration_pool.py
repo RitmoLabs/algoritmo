@@ -282,7 +282,7 @@ if __name__ == "__main__":
     else:
         print("\n⚠️ Pool 2 is missing or incomplete.")
 
-    # Pool 3: New release
+    # Pool 3: New releases
     print("\n🆕 Pool 3: New releases from seed artists:")
     new_releases = get_new_releases_from_seed_artists(seed_songs or top_songs, SPOTIFY_TOKEN)
     if new_releases:
