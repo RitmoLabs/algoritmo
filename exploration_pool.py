@@ -274,7 +274,7 @@ if __name__ == "__main__":
     for s in top_songs:
         print(f"  - {s['song_name']} by {s['artist']}")
 
-    # Pool 2: Groq-based see
+    # Pool 2: Groq-based seeds
     if recommended_songs:
         print(f"\n🔍 Pool 2 (Groq recommendations): {len(recommended_songs)}")
         for s in recommended_songs[:10]:
