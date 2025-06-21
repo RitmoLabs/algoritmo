@@ -269,7 +269,7 @@ if __name__ == "__main__":
 
     print("\n📂 STEP 5: Reviewing exploration pools...")
 
-    # Pool 1: Context-weig 
+    # Pool 1: Context-weight
     print(f"\n🌱 Pool 1 (seed songs): {len(top_songs)}")
     for s in top_songs:
         print(f"  - {s['song_name']} by {s['artist']}")
