@@ -17,7 +17,7 @@ SPOTIFY_TOKEN = os.getenv("SPOTIFY_TOKEN")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- Spotify lookup 
+# --- Spotify lookup -
 def enrich_with_spotify_ids(recs: list, delay: float = 0.25) -> list:
     enriched = []
     for rec in recs:
