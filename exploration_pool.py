@@ -7,7 +7,7 @@ import json
 import requests
 import time
 
-# --- SETUP ---
+# --- SETUP --
 load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
