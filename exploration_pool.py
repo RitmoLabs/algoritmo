@@ -167,7 +167,7 @@ def search_spotify_track(song_name: str, artist: str) -> str:
     print(f"⚠️ Could not find track for: {song_name} by {artist}")
     return None
 
-# --- POOL 3: New releases ---
+# --- POOL 3: New releases --
 def get_new_releases_from_seed_artists(seed_songs, spotify_token, max_per_artist=2):
     """
     For each artist in the seed_songs list, get their latest album or single releases.
