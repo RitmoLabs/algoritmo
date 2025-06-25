@@ -139,7 +139,7 @@ def query_groq(prompt: str) -> dict:
         print(f"❌ Failed to parse Groq response: {e}")
         return {}
 
-# --- Fallback: search track with song_name + artist or just song_name --
+# --- Fallback: search track with song_name + artist or just song_name ---
 def search_spotify_track(song_name: str, artist: str) -> str:
     query = f"{song_name} {artist}"
     headers = {"Authorization": f"Bearer {SPOTIFY_TOKEN}"}
