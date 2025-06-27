@@ -1,7 +1,61 @@
 import openai
 from datetime import datetime
 import uuid
+import requests
+import pytz
+from supabase import create_client
+import os
+from dotenv import load_dotenv
 
+load_dotenv()
+
+SPOTIFY_TOKEN = os.getenv("SPOTIFY_TOKEN")
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+
+def populate_fallback_songs_if_empty():
+    def get_time_of_day_category(dt):
+    hour = dt.hour
+    if 5 <= hour < 12:
+        return 'morning'
+    elif 12 <= hour < 17:
+        return 'afternoon'
+    elif 17 <= hour < 21:
+        return 'evening'
+    else:
+        return 'night'
+
+def get_day_of_week_category(dt):
+    return dt.strftime('%A').lower()  # e.g., 'monday'
+
+def populate_fallback_songs_if_empty(user_id):
+    # Check if fallback songs already exist
+    existing = supabase.table('fallback_songs').select('id').eq('user_id', user_id).execute()
+    if existing.data:
+        return  # Already populated
+
+    headers = {"Authorization": f"Bearer {SPOTIFY_TOKEN}"}
+    r = requests.get("https://api.spotify.com/v1/me/player/recently-played?limit=50", headers=headers)
+    recent_tracks = r.json().get('items', [])
+
+    rows = []
+    for item in recent_tracks:
+        played_at = datetime.fromisoformat(item['played_at'].replace('Z', '+00:00')).astimezone(pytz.UTC)
+        track = item['track']
+        song_data = {
+            "user_id": user_id,
+            "timestamp": played_at.isoformat(),
+            "song_id": track['id'],
+            "song_name": track['name'],
+            "artist": track['artists'][0]['name'],
+            "weather_category": 'unknown',  # Placeholder
+            "time_of_day_category": get_time_of_day_category(played_at),
+            "day_of_week_category": get_day_of_week_category(played_at),
+        }
+        rows.append(song_data)
+
+    if rows:
+        supabase.table('fallback_songs').insert(rows).execute()
 
 def get_current_context_snapshot(supabase_client, user_id):
     result = (
