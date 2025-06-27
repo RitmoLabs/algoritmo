@@ -46,5 +46,5 @@ def main(user_id):
 
 if __name__ == "__main__":
     # Replace this with the test user_id you're using
-    test_user_id = "user_123"
+    test_user_id = "test_user"
     main(test_user_id)
