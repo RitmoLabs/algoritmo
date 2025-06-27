@@ -23,38 +23,40 @@ supabase_client = supabase.create_client(supabase_url, supabase_key)
 
 
 def main(user_id):
-    # Step 0: Populate fallback_songs table if empty
+    print("\n🎯 Step 0: Checking/Populating fallback_songs table...")
     populate_fallback_songs_if_empty(supabase_client, user_id)
+    print("✅ Step 0 complete: fallback_songs checked.")
 
-    # Step 0.5: Enrich fallback songs with weather
+    print("\n🌦️ Step 0.5: Enriching fallback_songs with weather data...")
     enrich_weather_in_fallback(supabase_client, user_id)
+    print("✅ Step 0.5 complete: weather enrichment done.")
 
-    # Step 1: Get current context from user_locations
+    print("\n📍 Step 1: Fetching current context snapshot...")
     context = get_current_context_snapshot(supabase_client, user_id)
+    print(f"🧠 Context snapshot: {context}")
+
     if not context:
-        print("No context found. Exiting.")
+        print("🚫 No context found. Exiting.")
         return
 
-    print(f"Current context snapshot: {context}")
-
-    # Step 2: Check if a playlist already exists for this context
+    print("\n🔎 Step 2: Checking if playlist exists for this context...")
     playlist = fetch_playlist_for_context(supabase_client, user_id, context)
 
     if playlist:
-        print(f"Existing playlist found: {playlist['playlist_name']} (ID: {playlist['playlist_id']})")
+        print(f"🎵 Existing playlist found: {playlist['playlist_name']} (ID: {playlist['playlist_id']})")
         return playlist
     else:
-        print("No playlist found for this context. Creating one from fallback_songs...")
+        print("📭 No existing playlist. Proceeding to generate a new one...")
 
-        # Step 3: Create fallback playlist
-        fallback_playlist = create_playlist_from_fallback(supabase_client, user_id, context)
+    print("\n🛠️ Step 3: Creating playlist from fallback songs...")
+    fallback_playlist = create_playlist_from_fallback(supabase_client, user_id, context)
 
-        if fallback_playlist:
-            print(f"New playlist created: {fallback_playlist['playlist_name']} (ID: {fallback_playlist['playlist_id']})")
-            return fallback_playlist
-        else:
-            print("Failed to create fallback playlist.")
-            return None
+    if fallback_playlist:
+        print(f"✅ Playlist created: {fallback_playlist['playlist_name']} (ID: {fallback_playlist['playlist_id']})")
+        return fallback_playlist
+    else:
+        print("❌ Failed to create playlist from fallback songs.")
+        return None
 
 
 if __name__ == "__main__":
