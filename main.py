@@ -3,7 +3,7 @@ import openai
 import supabase
 from datetime import datetime
 from dotenv import load_dotenv
-from utils import get_current_context_snapshot, fetch_playlist_for_context, create_playlist_from_fallback
+from utils import populate_fallback_songs_if_empty, get_current_context_snapshot, fetch_playlist_for_context, create_playlist_from_fallback
 
 # Load environment variables (e.g., OpenAI key, Supabase URL/KEY)
 load_dotenv()
@@ -16,6 +16,9 @@ supabase_client = supabase.create_client(supabase_url, supabase_key)
 
 
 def main(user_id):
+    # Step 0: Make sure fallback_songs table is filled
+    populate_fallback_songs_if_empty(user_id)
+
     # Step 1: Get current context from user_locations
     context = get_current_context_snapshot(supabase_client, user_id)
     print(f"Current context snapshot: {context}")
@@ -45,6 +48,5 @@ def main(user_id):
 
 
 if __name__ == "__main__":
-    # Replace this with the test user_id you're using
     test_user_id = "test_user"
     main(test_user_id)
