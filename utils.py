@@ -3,7 +3,78 @@ import uuid
 import pytz
 import openai
 import requests
-from datetime import datetime
+from datetime import datetime, timedelta
+
+def enrich_weather_in_fallback(supabase_client, user_id):
+    # Step 1: Get most recent location for the user
+    location_result = (
+        supabase_client
+        .from_('user_locations')
+        .select('latitude, longitude, timestamp')
+        .eq('user_id', user_id)
+        .order('timestamp', desc=True)
+        .limit(1)
+        .execute()
+    )
+
+    if not location_result.data:
+        print("No recent location found. Skipping weather enrichment.")
+        return
+
+    location = location_result.data[0]
+    lat = location['latitude']
+    lon = location['longitude']
+    location_timestamp = datetime.fromisoformat(location['timestamp'])
+
+    # Step 2: Get fallback_songs with unknown weather
+    songs_result = (
+        supabase_client
+        .from_('fallback_songs')
+        .select('id, timestamp')
+        .eq('user_id', user_id)
+        .eq('weather_category', 'unknown')
+        .execute()
+    )
+
+    updates = []
+    for song in songs_result.data:
+        song_time = datetime.fromisoformat(song['timestamp'])
+        time_diff = abs((song_time - location_timestamp).days)
+
+        if time_diff <= 3:
+            # Step 3a: Call WeatherAPI for historical weather
+            date_str = song_time.strftime('%Y-%m-%d')
+            weatherapi_key = os.getenv('WEATHER_API_KEY')
+            url = f"http://api.weatherapi.com/v1/history.json?key={weatherapi_key}&q={lat},{lon}&dt={date_str}"
+
+            r = requests.get(url)
+            if r.status_code == 200:
+                condition = r.json()['forecast']['forecastday'][0]['day']['condition']['text'].lower()
+                temp_c = r.json()['forecast']['forecastday'][0]['day']['avgtemp_c']
+                if 'rain' in condition or 'fog' in condition or 'overcast' in condition or 'mist' in condition:
+                    category = 'gloomy'
+                elif temp_c < 10:
+                    category = 'cold'
+                else:
+                    category = 'nice'
+            else:
+                print(f"Weather API error for song {song['id']}")
+                category = 'nice'
+        else:
+            # Step 3b: Default to nice
+            category = 'nice'
+
+        updates.append({
+            "id": song['id'],
+            "weather_category": category
+        })
+
+    # Step 4: Perform batch update
+    if updates:
+        supabase_client.from_('fallback_songs').update(updates).execute()
+        print(f"Updated weather_category for {len(updates)} songs.")
+    else:
+        print("No updates needed for fallback_songs weather_category.")
 
 def get_time_of_day_category(dt):
     hour = dt.hour
