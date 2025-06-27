@@ -119,3 +119,27 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         "playlist_id": playlist_id,
         "playlist_name": playlist_name
     }
+
+    def get_current_context_snapshot(supabase_client, user_id):
+    # Get the latest user_locations row for this user
+    response = (
+        supabase_client
+        .from_("user_locations")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("timestamp", desc=True)
+        .limit(1)
+        .execute()
+    )
+
+    if not response.data:
+        return None
+
+    latest = response.data[0]
+
+    return {
+        "location_category": latest.get("location_category", "unknown"),
+        "weather_category": latest.get("weather_category", "unknown"),
+        "time_of_day_category": latest.get("time_of_day_category", "unknown"),
+        "day_of_week_category": latest.get("day_of_week_category", "unknown")
+    }
