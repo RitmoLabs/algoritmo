@@ -1,9 +1,16 @@
 import os
+import sys
 import openai
 import supabase
-from datetime import datetime
 from dotenv import load_dotenv
-from utils import populate_fallback_songs_if_empty, get_current_context_snapshot, fetch_playlist_for_context, create_playlist_from_fallback
+from datetime import datetime
+from utils import (
+    populate_fallback_songs_if_empty,
+    enrich_weather_in_fallback,
+    get_current_context_snapshot,
+    fetch_playlist_for_context,
+    create_playlist_from_fallback
+)
 
 # Load environment variables (e.g., OpenAI key, Supabase URL/KEY)
 load_dotenv()
@@ -16,16 +23,19 @@ supabase_client = supabase.create_client(supabase_url, supabase_key)
 
 
 def main(user_id):
-    # Step 0: Make sure fallback_songs table is filled
-    populate_fallback_songs_if_empty(user_id)
+    # Step 0: Populate fallback_songs table if empty
+    populate_fallback_songs_if_empty(supabase_client, user_id)
+
+    # Step 0.5: Enrich fallback songs with weather
+    enrich_weather_in_fallback(supabase_client, user_id)
 
     # Step 1: Get current context from user_locations
     context = get_current_context_snapshot(supabase_client, user_id)
-    print(f"Current context snapshot: {context}")
-
     if not context:
         print("No context found. Exiting.")
         return
+
+    print(f"Current context snapshot: {context}")
 
     # Step 2: Check if a playlist already exists for this context
     playlist = fetch_playlist_for_context(supabase_client, user_id, context)
@@ -36,7 +46,7 @@ def main(user_id):
     else:
         print("No playlist found for this context. Creating one from fallback_songs...")
 
-        # Step 3: Generate fallback playlist + populate personalized_playlists and playlist_songs
+        # Step 3: Create fallback playlist
         fallback_playlist = create_playlist_from_fallback(supabase_client, user_id, context)
 
         if fallback_playlist:
@@ -48,5 +58,5 @@ def main(user_id):
 
 
 if __name__ == "__main__":
-    test_user_id = "test_user"
-    main(test_user_id)
+    user_id = sys.argv[1] if len(sys.argv) > 1 else os.getenv("DEFAULT_USER_ID", "test_user")
+    main(user_id)

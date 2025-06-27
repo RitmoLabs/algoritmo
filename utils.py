@@ -191,7 +191,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         "playlist_name": playlist_name
     }
 
-    def get_current_context_snapshot(supabase_client, user_id):
+def get_current_context_snapshot(supabase_client, user_id):
     # Get the latest user_locations row for this user
     response = (
         supabase_client
