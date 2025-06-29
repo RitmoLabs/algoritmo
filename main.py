@@ -75,7 +75,7 @@ else:
             .eq("user_id", test_user_id)
             .eq("weather_category", context["weather_category"])
             .eq("time_of_day_category", context["time_of_day_category"])
-            .eq("day_of_week_category", context["day_of_week_category"])
+            .eq("day_of_week", context["day_of_week"])
             .limit(5)
             .execute()
         )
