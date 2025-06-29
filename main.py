@@ -1,9 +1,4 @@
-import os
-import sys
-import openai
-import supabase
-from dotenv import load_dotenv
-from datetime import datetime
+from supabase import create_client
 from utils import (
     populate_fallback_songs_if_empty,
     enrich_weather_in_fallback,
@@ -11,54 +6,83 @@ from utils import (
     fetch_playlist_for_context,
     create_playlist_from_fallback
 )
+import os
+from dotenv import load_dotenv
 
-# Load environment variables (e.g., OpenAI key, Supabase URL/KEY)
 load_dotenv()
-openai.api_key = os.getenv("OPENAI_API_KEY")
 
-# Initialize Supabase client
-supabase_url = os.getenv("SUPABASE_URL")
-supabase_key = os.getenv("SUPABASE_KEY")
-supabase_client = supabase.create_client(supabase_url, supabase_key)
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+test_user_id = os.getenv("TEST_USER_ID")
 
-def main(user_id):
-    print("\n🎯 Step 0: Checking/Populating fallback_songs table...")
-    populate_fallback_songs_if_empty(supabase_client, user_id)
-    print("✅ Step 0 complete: fallback_songs checked.")
+# Step 0: Ensure fallback songs are populated
+print("🎯 Step 0: Checking/Populating fallback_songs table...")
+populate_fallback_songs_if_empty(supabase_client, test_user_id)
+print("✅ Step 0 complete: fallback_songs checked.\n")
 
-    print("\n🌦️ Step 0.5: Enriching fallback_songs with weather data...")
-    enrich_weather_in_fallback(supabase_client, user_id)
-    print("✅ Step 0.5 complete: weather enrichment done.")
+# Show a few fallback songs for visibility
+print("📄 Preview of fallback_songs for this user:")
+fallback_preview = (
+    supabase_client
+    .from_("fallback_songs")
+    .select("song_name, song_id, weather_category, time_of_day_category, day_of_week")
+    .eq("user_id", test_user_id)
+    .limit(5)
+    .execute()
+)
+for song in fallback_preview.data:
+    print(f" - {song['song_name']} ({song['song_id']}), weather: {song['weather_category']}, time: {song['time_of_day_category']}, day: {song['day_of_week']}")
 
-    print("\n📍 Step 1: Fetching current context snapshot...")
-    context = get_current_context_snapshot(supabase_client, user_id)
-    print(f"🧠 Context snapshot: {context}")
+# Step 0.5: Enrich fallback songs with weathe
+print("\n🌦️ Step 0.5: Enriching fallback_songs with weather data...")
+enrich_weather_in_fallback(supabase_client, test_user_id)
+print("✅ Step 0.5 complete: weather enrichment done.\n")
 
-    if not context:
-        print("🚫 No context found. Exiting.")
-        return
+# Step 1: Get current context snapshot
+print("📍 Step 1: Fetching current context snapshot...")
+context = get_current_context_snapshot(supabase_client, test_user_id)
 
-    print("\n🔎 Step 2: Checking if playlist exists for this context...")
-    playlist = fetch_playlist_for_context(supabase_client, user_id, context)
+if not context:
+    print("❌ Context snapshot not found. Cannot proceed to playlist generation.")
+    exit()
+
+print(f"🧠 Context snapshot: {context}\n")
+
+# Step 2: Check if playlist already exists
+print("🔎 Step 2: Checking if playlist exists for this context...")
+existing = fetch_playlist_for_context(supabase_client, test_user_id, context)
+if existing:
+    print(f"📀 Found existing playlist: {existing['playlist_name']}")
+else:
+    print("📭 No existing playlist. Proceeding to generate a new one...\n")
+
+    # Step 3: Create playlist from fallback songs
+    print("🛠️ Step 3: Creating playlist from fallback songs...")
+    playlist = create_playlist_from_fallback(supabase_client, test_user_id, context)
 
     if playlist:
-        print(f"🎵 Existing playlist found: {playlist['playlist_name']} (ID: {playlist['playlist_id']})")
-        return playlist
-    else:
-        print("📭 No existing playlist. Proceeding to generate a new one...")
-
-    print("\n🛠️ Step 3: Creating playlist from fallback songs...")
-    fallback_playlist = create_playlist_from_fallback(supabase_client, user_id, context)
-
-    if fallback_playlist:
-        print(f"✅ Playlist created: {fallback_playlist['playlist_name']} (ID: {fallback_playlist['playlist_id']})")
-        return fallback_playlist
+        print(f"🎉 Playlist created: {playlist['playlist_name']}")
     else:
         print("❌ Failed to create playlist from fallback songs.")
-        return None
+        print(f"🔍 Tried context: {context}")
 
+        fallback_debug = (
+            supabase_client
+            .from_("fallback_songs")
+            .select("song_name, song_id")
+            .eq("user_id", test_user_id)
+            .eq("weather_category", context["weather_category"])
+            .eq("time_of_day_category", context["time_of_day_category"])
+            .eq("day_of_week_category", context["day_of_week_category"])
+            .limit(5)
+            .execute()
+        )
 
-if __name__ == "__main__":
-    user_id = sys.argv[1] if len(sys.argv) > 1 else os.getenv("DEFAULT_USER_ID", "test_user")
-    main(user_id)
+        if not fallback_debug.data:
+            print("🚫 No fallback songs match this context.")
+        else:
+            print(f"🧾 Found {len(fallback_debug.data)} fallback songs (showing up to 5):")
+            for song in fallback_debug.data:
+                print(f" - {song['song_name']} ({song['song_id']})")
