@@ -81,7 +81,7 @@ def get_time_of_day_category(dt):
     else:
         return 'night'
 
-def get_day_of_week_category(dt):
+def get_day_of_week_category_category(dt):
     return dt.strftime('%A')
 
 def populate_fallback_songs_if_empty(supabase_client, user_id):
@@ -105,7 +105,7 @@ def populate_fallback_songs_if_empty(supabase_client, user_id):
             "artist": track['artists'][0]['name'],
             "weather_category": 'unknown',
             "time_of_day_category": get_time_of_day_category(played_at),
-            "day_of_week": get_day_of_week_category(played_at),
+            "day_of_week_category": get_day_of_week_category_category(played_at),
         }
         rows.append(song_data)
 
@@ -145,7 +145,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     if not songs:
         return None
 
-    context_string = f"{context['day_of_week_category']} {context['weather_category']} {context['location_category']}"
+    context_string = f"{context['day_of_week']} {context['weather_category']} {context['location_category']}"
     prompt = f"Create a short, catchy playlist name for: {context_string}. Just give me the playlist name."
 
     completion = openai.ChatCompletion.create(
@@ -207,5 +207,5 @@ def get_current_context_snapshot(supabase_client, user_id):
         "location_category": latest.get("location_category", "unknown"),
         "weather_category": latest.get("weather_category", "unknown"),
         "time_of_day_category": latest.get("time_of_day_category", "unknown"),
-        "day_of_week_category": latest.get("day_of_week", "unknown")
+        "day_of_week_category": latest.get("day_of_week_category", "unknown")
     }
