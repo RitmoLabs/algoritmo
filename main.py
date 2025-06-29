@@ -35,7 +35,7 @@ fallback_preview = (
 for song in fallback_preview.data:
     print(f" - {song['song_name']} ({song['song_id']}), weather: {song['weather_category']}, time: {song['time_of_day_category']}, day: {song['day_of_week']}")
 
-# Step 0.5: Enrich fallback songs with weathe
+# Step 0.5: Enrich fallback songs with weather
 print("\n🌦️ Step 0.5: Enriching fallback_songs with weather data...")
 enrich_weather_in_fallback(supabase_client, test_user_id)
 print("✅ Step 0.5 complete: weather enrichment done.\n")
