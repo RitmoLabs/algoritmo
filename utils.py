@@ -6,11 +6,10 @@ import requests
 from datetime import datetime, timedelta
 
 def enrich_weather_in_fallback(supabase_client, user_id):
-    # Step 1: Get most recent location for the user
     location_result = (
         supabase_client
         .from_('user_locations')
-        .select('latitude, longitude, timestamp')
+        .select('city, timestamp')
         .eq('user_id', user_id)
         .order('timestamp', desc=True)
         .limit(1)
@@ -18,19 +17,16 @@ def enrich_weather_in_fallback(supabase_client, user_id):
     )
 
     if not location_result.data:
-        print("No recent location found. Skipping weather enrichment.")
         return
 
     location = location_result.data[0]
-    lat = location['latitude']
-    lon = location['longitude']
+    city = location['city']
     location_timestamp = datetime.fromisoformat(location['timestamp'])
 
-    # Step 2: Get fallback_songs with unknown weather
     songs_result = (
         supabase_client
         .from_('fallback_songs')
-        .select('id, timestamp')
+        .select('song_id, timestamp')
         .eq('user_id', user_id)
         .eq('weather_category', 'unknown')
         .execute()
@@ -42,10 +38,9 @@ def enrich_weather_in_fallback(supabase_client, user_id):
         time_diff = abs((song_time - location_timestamp).days)
 
         if time_diff <= 3:
-            # Step 3a: Call WeatherAPI for historical weather
             date_str = song_time.strftime('%Y-%m-%d')
             weatherapi_key = os.getenv('WEATHER_API_KEY')
-            url = f"http://api.weatherapi.com/v1/history.json?key={weatherapi_key}&q={lat},{lon}&dt={date_str}"
+            url = f"http://api.weatherapi.com/v1/history.json?key={weatherapi_key}&q={city}&dt={date_str}"
 
             r = requests.get(url)
             if r.status_code == 200:
@@ -58,23 +53,24 @@ def enrich_weather_in_fallback(supabase_client, user_id):
                 else:
                     category = 'nice'
             else:
-                print(f"Weather API error for song {song['id']}")
                 category = 'nice'
         else:
-            # Step 3b: Default to nice
             category = 'nice'
 
         updates.append({
-            "id": song['id'],
+            "song_id": song['song_id'],
+            "user_id": user_id,
+            "timestamp": song['timestamp'],
             "weather_category": category
         })
 
-    # Step 4: Perform batch update
     if updates:
-        supabase_client.from_('fallback_songs').update(updates).execute()
-        print(f"Updated weather_category for {len(updates)} songs.")
-    else:
-        print("No updates needed for fallback_songs weather_category.")
+        for update in updates:
+            supabase_client.from_('fallback_songs').update({"weather_category": update["weather_category"]}).match({
+                "user_id": update["user_id"],
+                "song_id": update["song_id"],
+                "timestamp": update["timestamp"]
+            }).execute()
 
 def get_time_of_day_category(dt):
     hour = dt.hour
@@ -89,7 +85,7 @@ def get_day_of_week_category(dt):
     return dt.strftime('%A')
 
 def populate_fallback_songs_if_empty(supabase_client, user_id):
-    existing = supabase_client.table('fallback_songs').select('id').eq('user_id', user_id).execute()
+    existing = supabase_client.from_('fallback_songs').select('song_id').eq('user_id', user_id).execute()
     if existing.data:
         return
 
@@ -109,12 +105,12 @@ def populate_fallback_songs_if_empty(supabase_client, user_id):
             "artist": track['artists'][0]['name'],
             "weather_category": 'unknown',
             "time_of_day_category": get_time_of_day_category(played_at),
-            "day_of_week_category": get_day_of_week_category(played_at),
+            "day_of_week": get_day_of_week_category(played_at),
         }
         rows.append(song_data)
 
     if rows:
-        supabase_client.table('fallback_songs').insert(rows).execute()
+        supabase_client.from_('fallback_songs').insert(rows).execute()
 
 def fetch_playlist_for_context(supabase_client, user_id, context):
     query = (
@@ -192,7 +188,6 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     }
 
 def get_current_context_snapshot(supabase_client, user_id):
-    # Get the latest user_locations row for this user
     response = (
         supabase_client
         .from_("user_locations")
@@ -212,5 +207,5 @@ def get_current_context_snapshot(supabase_client, user_id):
         "location_category": latest.get("location_category", "unknown"),
         "weather_category": latest.get("weather_category", "unknown"),
         "time_of_day_category": latest.get("time_of_day_category", "unknown"),
-        "day_of_week_category": latest.get("day_of_week_category", "unknown")
+        "day_of_week_category": latest.get("day_of_week", "unknown")
     }
