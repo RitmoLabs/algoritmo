@@ -83,73 +83,98 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         print("⚠️ No new songs found.")
 
     return rows
-    
-def enrich_weather_in_fallback(supabase_client, user_id):
-    location_result = (
-        supabase_client
-        .from_('user_locations')
-        .select('city, timestamp')
-        .eq('user_id', user_id)
-        .order('timestamp', desc=True)
-        .limit(1)
-        .execute()
-    )
 
-    if not location_result.data:
+def enrich_weather_in_fallback(supabase_client, user_id):
+    # 1) Get the latest location row
+    loc_res = (
+        supabase_client
+          .from_("user_locations")
+          .select("city, timestamp")
+          .eq("user_id", user_id)
+          .order("timestamp", desc=True)
+          .limit(1)
+          .execute()
+    )
+    if not loc_res.data:
         return
 
-    location = location_result.data[0]
-    city = location['city']
-    location_timestamp = datetime.fromisoformat(location['timestamp'])
+    city = loc_res.data[0]["city"]
+    raw_loc_ts = loc_res.data[0]["timestamp"]
 
-    songs_result = (
+    # 2) Parse & make it timezone-aware, then convert to Eastern
+    loc_dt = datetime.fromisoformat(raw_loc_ts)
+    if loc_dt.tzinfo is None:
+        loc_dt = loc_dt.replace(tzinfo=pytz.UTC)
+    eastern = pytz.timezone("US/Eastern")
+    loc_dt = loc_dt.astimezone(eastern)
+
+    # 3) Fetch all songs still marked 'unknown'
+    songs_res = (
         supabase_client
-        .from_('fallback_songs')
-        .select('song_id, timestamp')
-        .eq('user_id', user_id)
-        .eq('weather_category', 'unknown')
-        .execute()
+          .from_("fallback_songs")
+          .select("song_id, timestamp")
+          .eq("user_id", user_id)
+          .eq("weather_category", "unknown")
+          .execute()
     )
 
     updates = []
-    for song in songs_result.data:
-        song_time = datetime.fromisoformat(song['timestamp'])
-        time_diff = abs((song_time - location_timestamp).days)
+    for row in songs_res.data:
+        # parse & normalize each song timestamp
+        raw_song_ts = row["timestamp"]
+        song_dt = datetime.fromisoformat(raw_song_ts)
+        if song_dt.tzinfo is None:
+            song_dt = song_dt.replace(tzinfo=pytz.UTC)
+        song_dt = song_dt.astimezone(eastern)
 
-        if time_diff <= 3:
-            date_str = song_time.strftime('%Y-%m-%d')
-            weatherapi_key = os.getenv('WEATHER_API_KEY')
-            url = f"http://api.weatherapi.com/v1/history.json?key={weatherapi_key}&q={city}&dt={date_str}"
+        # now both loc_dt and song_dt are tz-aware in Eastern
+        days_diff = abs((song_dt - loc_dt).days)
 
-            r = requests.get(url)
-            if r.status_code == 200:
-                condition = r.json()['forecast']['forecastday'][0]['day']['condition']['text'].lower()
-                temp_c = r.json()['forecast']['forecastday'][0]['day']['avgtemp_c']
-                if 'rain' in condition or 'fog' in condition or 'overcast' in condition or 'mist' in condition:
-                    category = 'gloomy'
+        # pick your category
+        if days_diff <= 3:
+            date_str = song_dt.strftime("%Y-%m-%d")
+            weatherapi_key = os.getenv("WEATHER_API_KEY")
+            url = (
+              f"http://api.weatherapi.com/v1/history.json"
+              f"?key={weatherapi_key}&q={city}&dt={date_str}"
+            )
+            resp = requests.get(url)
+            if resp.status_code == 200:
+                cond = resp.json()["forecast"]["forecastday"][0]["day"]\
+                          ["condition"]["text"].lower()
+                temp_c = resp.json()["forecast"]["forecastday"][0]["day"]\
+                              ["avgtemp_c"]
+                if any(x in cond for x in ("rain","fog","overcast","mist")):
+                    cat = "gloomy"
                 elif temp_c < 10:
-                    category = 'cold'
+                    cat = "cold"
                 else:
-                    category = 'nice'
+                    cat = "nice"
             else:
-                category = 'nice'
+                cat = "nice"
         else:
-            category = 'nice'
+            cat = "nice"
 
         updates.append({
-            "song_id": song['song_id'],
+            "song_id": row["song_id"],
             "user_id": user_id,
-            "timestamp": song['timestamp'],
-            "weather_category": category
+            "timestamp": raw_song_ts,
+            "weather_category": cat
         })
 
-    if updates:
-        for update in updates:
-            supabase_client.from_('fallback_songs').update({"weather_category": update["weather_category"]}).match({
-                "user_id": update["user_id"],
-                "song_id": update["song_id"],
-                "timestamp": update["timestamp"]
-            }).execute()
+    # 4) Push updates
+    for u in updates:
+        (
+          supabase_client
+            .from_("fallback_songs")
+            .update({"weather_category": u["weather_category"]})
+            .match({
+                "user_id": u["user_id"],
+                "song_id": u["song_id"],
+                "timestamp": u["timestamp"]
+            })
+            .execute()
+        )
 
 def fetch_playlist_for_context(supabase_client, user_id, context):
     query = (
