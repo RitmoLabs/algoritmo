@@ -4,7 +4,8 @@ from utils import (
     enrich_weather_in_fallback,
     get_current_context_snapshot,
     fetch_playlist_for_context,
-    create_playlist_from_fallback
+    create_playlist_from_fallback,
+    fetch_recent_spotify_songs
 )
 import os
 from dotenv import load_dotenv
@@ -27,13 +28,13 @@ print("📄 Preview of fallback_songs for this user:")
 fallback_preview = (
     supabase_client
     .from_("fallback_songs")
-    .select("song_name, song_id, weather_category, time_of_day_category, day_of_week")
+    .select("song_name, song_id, weather_category, time_of_day_category, day_of_week_category")
     .eq("user_id", test_user_id)
     .limit(5)
     .execute()
 )
 for song in fallback_preview.data:
-    print(f" - {song['song_name']} ({song['song_id']}), weather: {song['weather_category']}, time: {song['time_of_day_category']}, day: {song['day_of_week']}")
+    print(f" - {song['song_name']} ({song['song_id']}), weather: {song['weather_category']}, time: {song['time_of_day_category']}, day: {song['day_of_week_category']}")
 
 # Step 0.5: Enrich fallback songs with weather
 print("\n🌦️ Step 0.5: Enriching fallback_songs with weather data...")
@@ -58,31 +59,25 @@ if existing:
 else:
     print("📭 No existing playlist. Proceeding to generate a new one...\n")
 
-    # Step 3: Create playlist from fallback songs
     print("🛠️ Step 3: Creating playlist from fallback songs...")
     playlist = create_playlist_from_fallback(supabase_client, test_user_id, context)
 
     if playlist:
         print(f"🎉 Playlist created: {playlist['playlist_name']}")
     else:
-        print("❌ Failed to create playlist from fallback songs.")
-        print(f"🔍 Tried context: {context}")
+        print("❌ No fallback songs match the current context. Using recent Spotify songs instead.")
 
-        fallback_debug = (
-            supabase_client
-            .from_("fallback_songs")
-            .select("song_name, song_id")
-            .eq("user_id", test_user_id)
-            .eq("weather_category", context["weather_category"])
-            .eq("time_of_day_category", context["time_of_day_category"])
-            .eq("day_of_week", context["day_of_week"])
-            .limit(5)
-            .execute()
-        )
+        print("📡 Fetching recent Spotify listening history...")
+        fallback_rows = fetch_recent_spotify_songs(supabase_client, test_user_id)
 
-        if not fallback_debug.data:
-            print("🚫 No fallback songs match this context.")
+        if fallback_rows:
+            print(f"✅ Inserted {len(fallback_rows)} recent songs into fallback_songs.")
+            print("🔁 Retrying playlist creation...")
+            playlist_retry = create_playlist_from_fallback(supabase_client, test_user_id, context)
+
+            if playlist_retry:
+                print(f"🎉 Playlist created from recent songs: {playlist_retry['playlist_name']}")
+            else:
+                print("🚫 Still no playlist created. Manual intervention may be needed.")
         else:
-            print(f"🧾 Found {len(fallback_debug.data)} fallback songs (showing up to 5):")
-            for song in fallback_debug.data:
-                print(f" - {song['song_name']} ({song['song_id']})")
+            print("⚠️ Failed to fetch recent Spotify songs. Ensure valid token is set.")
