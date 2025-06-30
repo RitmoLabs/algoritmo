@@ -6,6 +6,84 @@ import requests
 from datetime import datetime, timedelta
 import base64
 
+def fetch_recent_spotify_songs(supabase_client, user_id):
+    existing = (
+      supabase_client
+        .from_("fallback_songs")
+        .select("song_id")
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if existing.data:
+        return []
+
+    refresh_token = os.getenv("SPOTIFY_REFRESH_TOKEN")
+    client_id = os.getenv("SPOTIFY_CLIENT_ID")
+    client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
+
+    # Refresh access token
+    token_url = "https://accounts.spotify.com/api/token"
+    auth_header = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    headers = {
+        "Authorization": f"Basic {auth_header}",
+        "Content-Type": "application/x-www-form-urlencoded"
+    }
+    data = {
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token
+    }
+
+    token_response = requests.post(token_url, headers=headers, data=data)
+    if token_response.status_code != 200:
+        print(f"❌ Token refresh failed: {token_response.status_code} - {token_response.text}")
+        return []
+
+    access_token = token_response.json().get("access_token")
+
+    # Fetch recently played tracks
+    url = "https://api.spotify.com/v1/me/player/recently-played?limit=50"
+    headers = {"Authorization": f"Bearer {access_token}"}
+    response = requests.get(url, headers=headers)
+    if response.status_code != 200:
+        print(f"❌ Spotify API error: {response.status_code} - {response.text}")
+        return []
+
+    tracks = response.json()["items"]
+    rows = []
+
+    for item in tracks:
+        played_at = item["played_at"]
+        dt_utc = datetime.fromisoformat(played_at.replace("Z", "+00:00"))
+        dt = dt_utc.astimezone(pytz.timezone("US/Eastern"))
+
+        hour = dt.hour
+        time_category = (
+            "morning" if 4 <= hour < 11 else
+            "afternoon" if 11 <= hour < 18 else
+            "night"
+        )
+
+        song_data = {
+            "user_id": user_id,
+            "song_id": item["track"]["id"],
+            "song_name": item["track"]["name"],
+            "artist": ", ".join([a["name"] for a in item["track"]["artists"]]),
+            "timestamp": dt.isoformat(),
+            "time_of_day_category": time_category,
+            "day_of_week_category": dt.weekday(),  # 0 = Monday
+            "weather_category": "unknown"  # default fallback
+        }
+        rows.append(song_data)
+
+    if rows:
+        supabase_client.from_("fallback_songs").insert(rows).execute()
+        print(f"✅ Inserted {len(rows)} fallback songs.")
+    else:
+        print("⚠️ No new songs found.")
+
+    return rows
+    
 def enrich_weather_in_fallback(supabase_client, user_id):
     location_result = (
         supabase_client
@@ -171,69 +249,3 @@ def get_current_context_snapshot(supabase_client, user_id):
         "day_of_week_category": latest.get("day_of_week_category", "unknown")
     }
 
-def fetch_recent_spotify_songs(supabase_client, user_id):
-    refresh_token = os.getenv("SPOTIFY_REFRESH_TOKEN")
-    client_id = os.getenv("SPOTIFY_CLIENT_ID")
-    client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
-
-    # Refresh access token
-    token_url = "https://accounts.spotify.com/api/token"
-    auth_header = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
-    headers = {
-        "Authorization": f"Basic {auth_header}",
-        "Content-Type": "application/x-www-form-urlencoded"
-    }
-    data = {
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token
-    }
-
-    token_response = requests.post(token_url, headers=headers, data=data)
-    if token_response.status_code != 200:
-        print(f"❌ Token refresh failed: {token_response.status_code} - {token_response.text}")
-        return []
-
-    access_token = token_response.json().get("access_token")
-
-    # Fetch recently played tracks
-    url = "https://api.spotify.com/v1/me/player/recently-played?limit=50"
-    headers = {"Authorization": f"Bearer {access_token}"}
-    response = requests.get(url, headers=headers)
-    if response.status_code != 200:
-        print(f"❌ Spotify API error: {response.status_code} - {response.text}")
-        return []
-
-    tracks = response.json()["items"]
-    rows = []
-
-    for item in tracks:
-        played_at = item["played_at"]
-        dt_utc = datetime.fromisoformat(played_at.replace("Z", "+00:00"))
-        dt = dt_utc.astimezone(pytz.timezone("US/Eastern"))
-
-        hour = dt.hour
-        time_category = (
-            "morning" if 4 <= hour < 11 else
-            "afternoon" if 11 <= hour < 18 else
-            "night"
-        )
-
-        song_data = {
-            "user_id": user_id,
-            "song_id": item["track"]["id"],
-            "song_name": item["track"]["name"],
-            "artist": ", ".join([a["name"] for a in item["track"]["artists"]]),
-            "timestamp": dt.isoformat(),
-            "time_of_day_category": time_category,
-            "day_of_week_category": dt.weekday(),  # 0 = Monday
-            "weather_category": "nice"  # default fallback
-        }
-        rows.append(song_data)
-
-    if rows:
-        supabase_client.from_("fallback_songs").insert(rows).execute()
-        print(f"✅ Inserted {len(rows)} fallback songs.")
-    else:
-        print("⚠️ No new songs found.")
-
-    return rows
