@@ -4,6 +4,7 @@ import pytz
 import openai
 import requests
 from datetime import datetime, timedelta
+import base64
 
 def enrich_weather_in_fallback(supabase_client, user_id):
     location_result = (
@@ -209,3 +210,68 @@ def get_current_context_snapshot(supabase_client, user_id):
         "time_of_day_category": latest.get("time_of_day_category", "unknown"),
         "day_of_week_category": latest.get("day_of_week_category", "unknown")
     }
+
+def fetch_recent_spotify_songs(supabase_client, user_id):
+    refresh_token = os.getenv("SPOTIFY_REFRESH_TOKEN")
+    client_id = os.getenv("SPOTIFY_CLIENT_ID")
+    client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
+
+    # 1. Refresh access token
+    token_url = "https://accounts.spotify.com/api/token"
+    auth_header = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    headers = {
+        "Authorization": f"Basic {auth_header}",
+        "Content-Type": "application/x-www-form-urlencoded"
+    }
+    data = {
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token
+    }
+
+    token_response = requests.post(token_url, headers=headers, data=data)
+    if token_response.status_code != 200:
+        print(f"❌ Token refresh failed: {token_response.status_code} - {token_response.text}")
+        return []
+
+    access_token = token_response.json().get("access_token")
+
+    # 2. Fetch recently played tracks
+    url = "https://api.spotify.com/v1/me/player/recently-played?limit=50"
+    headers = {"Authorization": f"Bearer {access_token}"}
+    response = requests.get(url, headers=headers)
+    if response.status_code != 200:
+        print(f"❌ Spotify API error: {response.status_code} - {response.text}")
+        return []
+
+    tracks = response.json()["items"]
+    inserted_rows = []
+
+    for item in tracks:
+        track = item["track"]
+        played_at = item["played_at"]
+        dt = datetime.fromisoformat(played_at.replace("Z", "+00:00"))
+        hour = dt.hour
+        day_name = dt.strftime("%A")
+
+        time_category = (
+            "morning" if 4 <= hour < 11 else
+            "afternoon" if 11 <= hour < 18 else
+            "night"
+        )
+
+        song_data = {
+            "user_id": user_id,
+            "song_id": track["id"],
+            "song_name": track["name"],
+            "artist": ", ".join([a["name"] for a in track["artists"]]),
+            "time_of_day_category": time_category,
+            "day_of_week_category": dt.strftime("%A"), 
+            "timestamp": dt.isoformat(), 
+            "weather_category": None
+        }
+
+        res = supabase_client.from_("fallback_songs").insert(song_data).execute()
+        if res.data:
+            inserted_rows.append(res.data[0])
+
+    return inserted_rows
