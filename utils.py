@@ -218,6 +218,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
             "song_id":   s["song_id"],
             "song_name": s.get("song_name", ""),
             "artist":    s.get("artist", ""),
+            "user_id":    user_id,
             # leave weight fields NULL; nightly job will fill them
         }
         for s in songs
@@ -247,10 +248,6 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     resp = supabase_client.from_("playlist_songs") \
         .insert(playlist_song_entries) \
         .execute()
-
-    print("📥 Supabase insert response:")
-    print("   data =", resp.data)
-    print("   error=", resp.error)
 
     return {
         "playlist_id":   playlist_id,
