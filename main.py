@@ -1,6 +1,5 @@
 from supabase import create_client
 from utils import (
-    enrich_weather_in_fallback,
     get_current_context_snapshot,
     fetch_playlist_for_context,
     create_playlist_from_fallback,
@@ -25,13 +24,13 @@ print("📄 Preview of fallback_songs for this user:")
 fallback_preview = (
     supabase_client
     .from_("fallback_songs")
-    .select("song_name, song_id, weather_category, time_of_day_category, day_of_week_category")
+    .select("song_name, song_id, time_of_day_category, day_of_week_category")
     .eq("user_id", test_user_id)
     .limit(5)
     .execute()
 )
 for song in fallback_preview.data:
-    print(f" - {song['song_name']} ({song['song_id']}), weather: {song['weather_category']}, time: {song['time_of_day_category']}, day: {song['day_of_week_category']}")
+    print(f" - {song['song_name']} ({song['song_id']}), time: {song['time_of_day_category']}, day: {song['day_of_week_category']}")
 
 # Step 1: Get current context snapshot
 print("📍 Step 1: Fetching current context snapshot...")

@@ -72,36 +72,50 @@ def get_top_songs_bucketed(supabase_client, user_id, context, top_n=20):
     )
     songs = res.data or []
 
-    # 2) Map context→weight key
-    day_map = {
-     1: "m_weight",
-     2: "t_weight",
-     3: "w_weight",
-     4: "r_weight",
-     5: "f_weight",
-     6: "s_weight",
-     0: "u_weight",
+    # 1) Define maps for each dimension:
+    location_map = {
+    "home":    "home_weight",
+    "gym":     "gym_weight",
+    "commute": "commute_weight",
+    # … add any others you support
     }
-    
-    # grab the raw value, which right now is the string "5"
-    dow_raw = context["day_of_week_category"]
-    # convert to integer
-    dow_idx = int(dow_raw)
 
-    # now this will succeed
-    dow_col = day_map[dow_idx]
+    weather_map = {
+    "nice":   "nice_weight",
+    "gloomy": "gloomy_weight",
+    "cold":   "cold_weight",
+    # if you have an “unknown” bucket, map that too
+    }
 
-    # and your keys list becomes:
+    time_map = {
+    "morning":   "morning_weight",
+    "afternoon": "afternoon_weight",
+    "night":     "night_weight",
+    }
+
+    day_map = {
+     1: "m_weight", 2: "t_weight", 3: "w_weight", 4: "r_weight",
+     5: "f_weight", 6: "s_weight", 0: "u_weight",
+    }
+
+    # 2) Pull out your raw context:
+    loc  = context["location_category"].lower()
+    wthr = context["weather_category"].lower().replace(" ", "_")
+    tod  = context["time_of_day_category"].lower()
+    dow_idx = int(context["day_of_week_category"])
+
+    # 3) Build keys from those maps:
     keys = [
-        f"{context['location_category']}_weight",
-        f"{context['weather_category']}_weight",
-        f"{context['time_of_day_category']}_weight",
-        dow_col
+        location_map.get(loc,    None),
+        weather_map.get(wthr,    None),
+        time_map.get(tod,        None),
+        day_map.get(dow_idx,     None)
     ]
+    # filter out any None just in case
+    keys = [k for k in keys if k]
 
-    # 3) Annotate each song with match_count and sum_weight
+    # 4) Then compute match_count & sum_weight using these guaranteed-valid keys:
     for s in songs:
-    # treat None as 0
         vals = [(s.get(k) or 0) for k in keys]
         s["match_count"] = sum(1 for v in vals if v > 0)
         s["sum_weight"]  = sum(vals)
@@ -135,6 +149,8 @@ You are a music expert. Based on these songs the user previously enjoyed:
 {song_list}
 
 Suggest exactly 30 new songs that are similar by lyrics/theme or audio/mood/genre.
+Focus on suggesting the same or similar artists.  Note the tempo/tone of the songs they previously enjoyed.
+For example, Why would I listen to a hip hop song or upbeat pop song when slow, moody songs fill the list of songs the user previously enjoyed?
 Return only a JSON object with keys: recommended_songs, dominant_commonality, reason.
 """
 
