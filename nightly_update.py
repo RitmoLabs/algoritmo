@@ -198,34 +198,85 @@ def search_spotify_track(song_name: str, artist: str, token: str) -> str:
     return None
 
 # --- POOL 3: New releases ---
-def get_new_releases_from_seed_artists(seed_songs: List[Dict], token: str, max_per_artist=2) -> List[Dict]:
+def get_new_releases_from_seed_artists(seed_songs: List[Dict],
+                                       token: str,
+                                       months: int = 6,
+                                       total_limit: int = 10) -> List[Dict]:
     headers = {"Authorization": f"Bearer {token}"}
-    # choose up to 5 distinct artists
-    artists = list({s.get("artist") for s in seed_songs})
+    cutoff_date = (datetime.utcnow() - timedelta(days=30*months)).date()
+
+    # 1) Get the unique seed artists
+    artists = list({s.get("artist") for s in seed_songs if s.get("artist")})
+    # 2) Randomize order and truncate to as many artists as it'll take
     random.shuffle(artists)
-    selected = artists[:5]
-    new_releases, seen = [], set()
-    for artist in selected:
-        if not artist: continue
-        r = requests.get("https://api.spotify.com/v1/search", params={"q": artist, "type": "artist", "limit": 1}, headers=headers)
+    artists = artists[:total_limit]
+
+    new_releases = []
+    seen = set()
+
+    for artist in artists:
+        # 3) Lookup Spotify artist ID
+        r = requests.get(
+            "https://api.spotify.com/v1/search",
+            params={"q": artist, "type": "artist", "limit": 1},
+            headers=headers
+        )
         items = r.json().get("artists", {}).get("items", [])
-        if not items: continue
+        if not items:
+            continue
         artist_id = items[0]["id"]
-        r = requests.get(f"https://api.spotify.com/v1/artists/{artist_id}/albums", params={"include_groups":"album,single","limit":max_per_artist,"market":"US"}, headers=headers)
+
+        # 4) Fetch this artist’s recent albums/singles
+        r = requests.get(
+            f"https://api.spotify.com/v1/artists/{artist_id}/albums",
+            params={
+                "include_groups": "album,single",
+                "limit": 50,       # grab more so we can filter
+                "market": "US"
+            },
+            headers=headers
+        )
         for alb in r.json().get("items", []):
-            for track in requests.get(f"https://api.spotify.com/v1/albums/{alb['id']}/tracks", headers=headers).json().get("items", []):
-                key = (track["name"], artist)
-                if key not in seen:
-                    seen.add(key)
-                    new_releases.append({"song_name": track["name"], "artist": artist, "spotify_id": track["id"]})
-                    if len(new_releases) >= 10:
-                        print(f"🆕 Pool 3 (new releases, {len(new_releases)}):")
-                        for s in new_releases:
-                            print(f"  - {s['song_name']} by {s['artist']}")
-                        return new_releases
+            # only keep if released in the last `months`
+            rd = alb.get("release_date", "")
+            try:
+                rd_date = datetime.fromisoformat(rd).date()
+            except:
+                continue
+            if rd_date < cutoff_date:
+                continue
+
+            # 5) Take the first track from that album
+            tr = requests.get(
+                f"https://api.spotify.com/v1/albums/{alb['id']}/tracks",
+                headers=headers
+            ).json().get("items", [])
+            if not tr:
+                continue
+
+            track = tr[0]
+            key = (track["name"], artist)
+            if key in seen:
+                continue
+            seen.add(key)
+            new_releases.append({
+                "song_name":   track["name"],
+                "artist":      artist,
+                "spotify_id":  track["id"],
+                "release_date": rd
+            })
+            # done with this artist—move on to the next
+            break
+
+        # stop once we have enough
+        if len(new_releases) >= total_limit:
+            break
+
+    # debug
     print(f"🆕 Pool 3 (new releases, {len(new_releases)}):")
     for s in new_releases:
-        print(f"  - {s['song_name']} by {s['artist']}")
+        print(f"  - {s['song_name']} by {s['artist']} ({s['release_date']})")
+
     return new_releases
 
 # --- MAIN BATCH JOB ---
@@ -257,3 +308,33 @@ if __name__ == "__main__":
         combined = top_songs[:20] + pool2[:30] + pool3[:10]
         print(f"✅ Prepared {len(combined)} tracks to append.")
         # TODO: upsert combined into playlist_songs for ctx['playlist_id']
+        # --- APPEND TO playlist_songs ---
+        entries = []
+        context_str = (
+            f"{ctx['weather_category']} "
+            f"{ctx['day_of_week_category']} "
+            f"{ctx['time_of_day_category']} "
+            f"{ctx['location_category']}"
+        )
+        for idx, track in enumerate(combined):
+            entries.append({
+                "playlist_id":      ctx["playlist_id"],
+                "user_id":          ctx["user_id"],
+                "song_id":          track.get("track_id") or track.get("song_id"),
+                "rank":             idx + 1,
+                "context_snapshot": context_str,
+                "source":           "remix"
+            })
+
+        # Use upsert on the primary key (playlist_id, song_id, user_id)
+        resp = (
+            supabase
+            .table("playlist_songs")
+            .upsert(entries, on_conflict=["playlist_id","song_id","user_id"])
+            .execute()
+        )
+
+        if resp.error:
+            print("❌ Failed to append tracks:", resp.error)
+        else:
+            print(f"✅ Appended {len(resp.data)} tracks to playlist {ctx['playlist_id']}")
