@@ -156,22 +156,40 @@ Return only a JSON object with keys: recommended_songs, dominant_commonality, re
 
 def query_groq(prompt: str) -> Dict:
     url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type":  "application/json"}
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
     payload = {"model": "llama3-70b-8192", "messages": [{"role": "user", "content": prompt}]}
+
     res = requests.post(url, json=payload, headers=headers)
     res.raise_for_status()
     raw = res.json()
-    content = raw.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-    if not content:
+    content = raw.get("choices", [{}])[0].get("message", {}).get("content", "")
+
+    if not content.strip():
         print("⚠️ Groq returned empty content.")
         return {}
-    decoder = json.JSONDecoder()
+
+    # 1) Remove any markdown fences
+    if "```" in content:
+        parts = content.split("```")
+        # assume JSON is in the first fenced block
+        content = parts[1] if len(parts) > 1 else content
+
+    # 2) Trim everything before the first '{' and after the last '}'
+    start = content.find("{")
+    end   = content.rfind("}")
+    if start == -1 or end == -1:
+        print("❌ Could not find JSON object in Groq response.")
+        print("Raw content was:\n" + content)
+        return {}
+
+    json_str = content[start:end+1]
+
+    # 3) Parse
     try:
-        obj, _ = decoder.raw_decode(content)
-        return obj
+        return json.loads(json_str)
     except json.JSONDecodeError as e:
         print(f"❌ Failed to parse Groq JSON: {e}")
-        print("Raw content was:\n" + content)
+        print("Sanitized JSON was:\n" + json_str)
         return {}
 
 # --- POOL 2: Spotify ID lookup ---
@@ -328,8 +346,8 @@ if __name__ == "__main__":
         present = {r["song_id"] for r in (existing.data or [])}
         missing = candidate_ids - present
 
+        to_upsert = []
         if missing:
-            to_upsert = []
             for e in entries:
                 sid = e["song_id"]
                 if sid in missing:
@@ -352,11 +370,12 @@ if __name__ == "__main__":
                 print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
 
         # --- now append all entries into playlist_songs ---
+    if to_upsert:
         resp = (
             supabase
             .table("songs")
             .upsert(to_upsert, on_conflict=["song_id"])
-            .select("song_id")          # ← add this
+            .select("song_id")        
             .execute()
         )
         if resp.error:
