@@ -308,7 +308,6 @@ if __name__ == "__main__":
         combined = top_songs[:20] + pool2[:30] + pool3[:10]
         print(f"✅ Prepared {len(combined)} tracks to append.")
         # TODO: upsert combined into playlist_songs for ctx['playlist_id']
-        # --- APPEND TO playlist_songs ---
         entries = []
         context_str = (
             f"{ctx['weather_category']} "
@@ -316,25 +315,73 @@ if __name__ == "__main__":
             f"{ctx['time_of_day_category']} "
             f"{ctx['location_category']}"
         )
-        for idx, track in enumerate(combined):
+
+        # “seed” for Pool 1 (your bucketed top_songs)
+        for idx, track in enumerate(top_songs):
             entries.append({
                 "playlist_id":      ctx["playlist_id"],
                 "user_id":          ctx["user_id"],
-                "song_id":          track.get("track_id") or track.get("song_id"),
+                "song_id":          track["song_id"],
                 "rank":             idx + 1,
                 "context_snapshot": context_str,
-                "source":           "remix"
+                "source":           "seed"
             })
 
-        # Use upsert on the primary key (playlist_id, song_id, user_id)
-        resp = (
+        # “groq” for Pool 2
+        for idx, track in enumerate(pool2, start=len(top_songs)):
+            entries.append({
+                "playlist_id":      ctx["playlist_id"],
+                "user_id":          ctx["user_id"],
+                "song_id":          track["track_id"],
+                "rank":             idx + 1,
+                "context_snapshot": context_str,
+                "source":           "groq"
+            })
+
+        # “new_release” for Pool 3
+        for idx, track in enumerate(pool3, start=len(top_songs) + len(pool2)):
+            entries.append({
+                "playlist_id":      ctx["playlist_id"],
+                "user_id":          ctx["user_id"],
+                "song_id":          track["spotify_id"],
+                "rank":             idx + 1,
+                "context_snapshot": context_str,
+                "source":           "new_release"
+            })
+
+        # --- CLIENT-SIDE DEDUPE & INSERT with updated source labels ---
+        # 1) Fetch existing song_ids for this playlist
+        existing = (
             supabase
             .table("playlist_songs")
-            .upsert(entries, on_conflict=["playlist_id","song_id","user_id"])
+            .select("song_id")
+            .eq("playlist_id", ctx["playlist_id"])
             .execute()
         )
+        existing_ids = {r["song_id"] for r in (existing.data or [])}
 
-        if resp.error:
-            print("❌ Failed to append tracks:", resp.error)
+        # 2) Filter out already-present songs
+        to_insert = [e for e in entries if e["song_id"] not in existing_ids]
+
+        # 2b) ALSO dedupe the to_insert list by song_id
+        unique = []
+        seen = set()
+        for e in to_insert:
+            sid = e["song_id"]
+            if sid not in seen:
+                seen.add(sid)
+                unique.append(e)
+        # now `unique` has at most one entry per song_id
+
+        # 3) Insert only the truly unique, new songs
+        if unique:
+            print(f"🛰️ Appending {len(unique)} new tracks:")
+            for e in unique:
+                print(f"   • {e['song_id']} from {e['source']}")
+            resp = supabase.table("playlist_songs").insert(unique).execute()
+            if resp.error:
+                print("❌ Insert failed:", resp.error)
+            else:
+                print(f"✅ Successfully inserted {len(resp.data)} tracks.")
         else:
-            print(f"✅ Appended {len(resp.data)} tracks to playlist {ctx['playlist_id']}")
+            print("⚠️ No new tracks to append.")
