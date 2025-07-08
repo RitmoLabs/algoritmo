@@ -316,6 +316,67 @@ if __name__ == "__main__":
             f"{ctx['location_category']}"
         )
 
+            # --- test logic to upsert ---
+        candidate_ids = {e["song_id"] for e in entries}
+        existing = (
+            supabase
+            .table("songs")
+            .select("song_id")
+            .in_("song_id", list(candidate_ids))
+            .execute()
+        )
+        present = {r["song_id"] for r in (existing.data or [])}
+        missing = candidate_ids - present
+
+        if missing:
+            to_upsert = []
+            for e in entries:
+                sid = e["song_id"]
+                if sid in missing:
+                    to_upsert.append({
+                        "song_id":   sid,
+                        "song_name": e.get("song_name", "") or e.get("title",""),
+                        "artist":    e.get("artist", ""),
+                        "user_id":   ctx["user_id"]
+                    })
+                    missing.remove(sid)
+                if not missing:
+                    break
+
+            resp = supabase.table("songs") \
+            .upsert(to_upsert, on_conflict=["song_id"]) \
+            .execute()
+            if resp.error:
+                print("❌ Failed to upsert into songs:", resp.error)
+            else:
+                print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
+
+        # --- now append all entries into playlist_songs ---
+        resp = (
+            supabase
+            .table("songs")
+            .upsert(to_upsert, on_conflict=["song_id"])
+            .select("song_id")          # ← add this
+            .execute()
+        )
+        if resp.error:
+            print("❌ Failed to upsert into songs:", resp.error)
+        else:
+            print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
+
+        # 2) Insert into playlist_songs
+        resp = (
+            supabase
+            .table("playlist_songs")
+            .insert(entries)
+            .select("playlist_id,song_id,user_id,source")  # ← and add this
+            .execute()
+        )
+        if resp.error:
+            print("❌ Failed to append tracks:", resp.error)
+        else:
+            print(f"✅ Appended {len(resp.data)} tracks to playlist {ctx['playlist_id']}")
+
         # “seed” for Pool 1 (your bucketed top_songs)
         for idx, track in enumerate(top_songs):
             entries.append({
