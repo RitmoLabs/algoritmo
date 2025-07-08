@@ -157,33 +157,49 @@ Return only a JSON object with keys: recommended_songs, dominant_commonality, re
 
 def query_groq(prompt: str) -> Dict:
     url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-    payload = {"model": "llama3-70b-8192", "messages": [{"role":"user","content":prompt}]}
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type":  "application/json"
+    }
+    payload = {
+        "model":    "llama3-70b-8192",
+        "messages": [{"role":"user","content":prompt}]
+    }
 
     res = requests.post(url, json=payload, headers=headers)
     res.raise_for_status()
     raw = res.json()
     content = raw["choices"][0]["message"]["content"]
 
-    # 1) Strip fences
+    # strip markdown fences
     if "```" in content:
         parts = content.split("```")
         content = parts[1] if len(parts) > 1 else content
 
-    # 2) Slice out the JSON object (first '{' to last '}')
+    # find and extract the first balanced JSON object
     start = content.find("{")
-    end   = content.rfind("}")
-    if start == -1 or end == -1:
-        print("❌ No JSON found in Groq response.")
+    if start < 0:
+        print("❌ No JSON object found in Groq response.")
         print(content)
         return {}
+
+    brace_level = 0
+    end = start
+    for i, ch in enumerate(content[start:], start):
+        if ch == "{":
+            brace_level += 1
+        elif ch == "}":
+            brace_level -= 1
+            if brace_level == 0:
+                end = i
+                break
+
     json_str = content[start:end+1]
 
-    # 3) Remove trailing commas before closing ] or }
-    #    e.g. turns '{"a":1,}' → '{"a":1}'
+    # remove any trailing commas before } or ]
     json_str = re.sub(r",\s*(\}|\])", r"\1", json_str)
 
-    # 4) Final parse
+    # attempt parse
     try:
         return json.loads(json_str)
     except json.JSONDecodeError as e:
@@ -457,10 +473,15 @@ if __name__ == "__main__":
             print(f"🛰️ Appending {len(unique)} new tracks:")
             for e in unique:
                 print(f"   • {e['song_id']} from {e['source']}")
-            resp = supabase.table("playlist_songs").insert(unique).execute()
-            if resp.error:
-                print("❌ Insert failed:", resp.error)
-            else:
-                print(f"✅ Successfully inserted {len(resp.data)} tracks.")
+            # --- actually write to the database ---
+        resp = (
+            supabase
+            .table("playlist_songs")
+            .insert(entries)
+            .select("playlist_id,song_id,user_id,source")
+            .execute()
+        )
+        if resp.error:
+            print("❌ Failed to append tracks:", resp.error)
         else:
-            print("⚠️ No new tracks to append.")
+            print(f"✅ Appended {len(resp.data)} tracks to playlist {ctx['playlist_id']}")
