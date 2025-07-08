@@ -157,46 +157,44 @@ Return only a JSON object with keys: recommended_songs, dominant_commonality, re
 def query_groq(prompt: str) -> Dict:
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-    payload = {"model": "llama3-70b-8192", "messages": [{"role": "user", "content": prompt}]}
+    payload = {"model": "llama3-70b-8192", "messages": [{"role":"user","content":prompt}]}
 
     res = requests.post(url, json=payload, headers=headers)
     res.raise_for_status()
     raw = res.json()
-    content = raw.get("choices", [{}])[0].get("message", {}).get("content", "")
+    content = raw["choices"][0]["message"]["content"]
 
-    if not content.strip():
-        print("⚠️ Groq returned empty content.")
-        return {}
-
-    # 1) Remove any markdown fences
+    # 1) Strip fences
     if "```" in content:
         parts = content.split("```")
-        # assume JSON is in the first fenced block
         content = parts[1] if len(parts) > 1 else content
 
-    # 2) Trim everything before the first '{' and after the last '}'
+    # 2) Slice out the JSON object (first '{' to last '}')
     start = content.find("{")
     end   = content.rfind("}")
     if start == -1 or end == -1:
-        print("❌ Could not find JSON object in Groq response.")
-        print("Raw content was:\n" + content)
+        print("❌ No JSON found in Groq response.")
+        print(content)
         return {}
-
     json_str = content[start:end+1]
 
-    # 3) Parse
+    # 3) Remove trailing commas before closing ] or }
+    #    e.g. turns '{"a":1,}' → '{"a":1}'
+    json_str = re.sub(r",\s*(\}|\])", r"\1", json_str)
+
+    # 4) Final parse
     try:
         return json.loads(json_str)
     except json.JSONDecodeError as e:
-        print(f"❌ Failed to parse Groq JSON: {e}")
-        print("Sanitized JSON was:\n" + json_str)
+        print(f"❌ Still couldn’t parse JSON: {e}")
+        print("Sanitized JSON was:\n", json_str)
         return {}
 
 # --- POOL 2: Spotify ID lookup ---
 def enrich_with_spotify_ids(recs: List[Dict], token: str, delay: float = 0.25) -> List[Dict]:
     enriched = []
     for rec in recs[:30]:
-        title = rec.get("song_name") or rec.get("title")
+        title = rec.get("song") or rec.get("song_name") or rec.get("title")
         track_id = search_spotify_track(title, rec.get("artist", ""), token)
         if track_id:
             enriched.append({"song_name": title, "artist": rec.get("artist", ""), "track_id": track_id})
