@@ -338,11 +338,6 @@ if __name__ == "__main__":
         pool2 = enrich_with_spotify_ids(recs, spotify_token)
         pool3 = get_new_releases_from_seed_artists(pool2 or top_songs, spotify_token)
 
-        # DEBUG: tbd
-        print("🔍 Pool 2 enrichment results:")
-        for rec in pool2:
-            print(f"  • title={rec['song_name']!r}, artist={rec['artist']!r}, track_id={rec['track_id']}")
-
         combined = top_songs[:20] + pool2[:30] + pool3[:10]
         print(f"✅ Prepared {len(combined)} tracks to append.")
         # TODO: upsert combined into playlist_songs for ctx['playlist_id']
