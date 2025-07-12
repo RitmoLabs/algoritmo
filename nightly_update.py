@@ -319,8 +319,6 @@ if __name__ == "__main__":
     for ctx in playlists:
         print(f"\nUpdating playlist {ctx['playlist_id']} for user {ctx['user_id']}")
 
-        # ← Replace here:
-        # old: top_songs = get_top_songs(ctx, top_n=20)
         top_songs = get_top_songs_bucketed(supabase, ctx["user_id"], ctx, top_n=20)
 
         # Debug output to see bucket matches and scores
@@ -340,7 +338,8 @@ if __name__ == "__main__":
 
         combined = top_songs[:20] + pool2[:30] + pool3[:10]
         print(f"✅ Prepared {len(combined)} tracks to append.")
-        # TODO: upsert combined into playlist_songs for ctx['playlist_id']
+
+        # 1) Build entries list
         entries = []
         context_str = (
             f"{ctx['weather_category']} "
@@ -349,69 +348,7 @@ if __name__ == "__main__":
             f"{ctx['location_category']}"
         )
 
-            # --- test logic to upsert ---
-        candidate_ids = {e["song_id"] for e in entries}
-        existing = (
-            supabase
-            .table("songs")
-            .select("song_id")
-            .in_("song_id", list(candidate_ids))
-            .execute()
-        )
-        present = {r["song_id"] for r in (existing.data or [])}
-        missing = candidate_ids - present
-
-        to_upsert = []
-        if missing:
-            for e in entries:
-                sid = e["song_id"]
-                if sid in missing:
-                    to_upsert.append({
-                        "song_id":   sid,
-                        "song_name": e.get("song_name", "") or e.get("title",""),
-                        "artist":    e.get("artist", ""),
-                        "user_id":   ctx["user_id"]
-                    })
-                    missing.remove(sid)
-                if not missing:
-                    break
-
-            resp = supabase.table("songs") \
-            .upsert(to_upsert, on_conflict=["song_id"]) \
-            .execute()
-            if resp.error:
-                print("❌ Failed to upsert into songs:", resp.error)
-            else:
-                print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
-
-        # --- now append all entries into playlist_songs ---
-    if to_upsert:
-        resp = (
-            supabase
-            .table("songs")
-            .upsert(to_upsert, on_conflict=["song_id"])
-            .select("song_id")        
-            .execute()
-        )
-        if resp.error:
-            print("❌ Failed to upsert into songs:", resp.error)
-        else:
-            print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
-
-        # 2) Insert into playlist_songs
-        resp = (
-            supabase
-            .table("playlist_songs")
-            .insert(entries)
-            .select("playlist_id,song_id,user_id,source")  # ← and add this
-            .execute()
-        )
-        if resp.error:
-            print("❌ Failed to append tracks:", resp.error)
-        else:
-            print(f"✅ Appended {len(resp.data)} tracks to playlist {ctx['playlist_id']}")
-
-        # “seed” for Pool 1 (your bucketed top_songs)
+        # seed pool
         for idx, track in enumerate(top_songs):
             entries.append({
                 "playlist_id":      ctx["playlist_id"],
@@ -422,62 +359,71 @@ if __name__ == "__main__":
                 "source":           "seed"
             })
 
-        # “groq” for Pool 2
-        for idx, track in enumerate(pool2, start=len(top_songs)):
+        # groq pool
+        for idx, rec in enumerate(pool2, start=len(top_songs)):
             entries.append({
                 "playlist_id":      ctx["playlist_id"],
                 "user_id":          ctx["user_id"],
-                "song_id":          track["track_id"],
+                "song_id":          rec["track_id"],
                 "rank":             idx + 1,
                 "context_snapshot": context_str,
                 "source":           "groq"
             })
 
-        # “new_release” for Pool 3
-        for idx, track in enumerate(pool3, start=len(top_songs) + len(pool2)):
+        # new_release pool
+        for idx, rec in enumerate(pool3, start=len(top_songs) + len(pool2)):
             entries.append({
                 "playlist_id":      ctx["playlist_id"],
                 "user_id":          ctx["user_id"],
-                "song_id":          track["spotify_id"],
+                "song_id":          rec["spotify_id"],
                 "rank":             idx + 1,
                 "context_snapshot": context_str,
                 "source":           "new_release"
             })
 
-        # --- CLIENT-SIDE DEDUPE & INSERT with updated source labels ---
-        # 1) Fetch existing song_ids for this playlist
+        # 2) Upsert any missing song_ids into `songs`
+        candidate_ids = {e["song_id"] for e in entries}
         existing = (
             supabase
-            .table("playlist_songs")
+            .table("songs")
             .select("song_id")
-            .eq("playlist_id", ctx["playlist_id"])
+            .in_("song_id", list(candidate_ids))
             .execute()
         )
-        existing_ids = {r["song_id"] for r in (existing.data or [])}
+        present = {r["song_id"] for r in (existing.data or [])}
+        missing_ids = candidate_ids - present
 
-        # 2) Filter out already-present songs
-        to_insert = [e for e in entries if e["song_id"] not in existing_ids]
+        if missing_ids:
+            to_upsert = []
+            for e in entries:
+                sid = e["song_id"]
+                if sid in missing_ids:
+                    to_upsert.append({
+                        "song_id":   sid,
+                        "song_name": e.get("song_name", ""),
+                        "artist":    e.get("artist", ""),
+                        "user_id":   ctx["user_id"]
+                    })
+                    missing_ids.remove(sid)
+                    if not missing_ids:
+                        break
 
-        # 2b) ALSO dedupe the to_insert list by song_id
-        unique = []
-        seen = set()
-        for e in to_insert:
-            sid = e["song_id"]
-            if sid not in seen:
-                seen.add(sid)
-                unique.append(e)
-        # now `unique` has at most one entry per song_id
+            resp = (
+                supabase
+                .table("songs")
+                .upsert(to_upsert, on_conflict=["song_id"])
+                .execute()
+            )
+            if resp.error:
+                print("❌ Failed to upsert into songs:", resp.error)
+            else:
+                print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
 
-        # 3) Insert only the truly unique, new songs
-        if unique:
-            print(f"🛰️ Appending {len(unique)} new tracks:")
-            for e in unique:
-                print(f"   • {e['song_id']} from {e['source']}")
-            # --- actually write to the database ---
+        # 3) Upsert everything into `playlist_songs`
         resp = (
             supabase
             .table("playlist_songs")
-            .insert(entries)
+            .upsert(entries, on_conflict=["playlist_id","song_id","user_id"])
             .select("playlist_id,song_id,user_id,source")
             .execute()
         )
