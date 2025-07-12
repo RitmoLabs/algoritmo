@@ -170,37 +170,3 @@ for _, song_row in songs_df.iterrows():
     weights_to_update.append({"song_id": song_row['song_id'], **update_payload})
 
 print(f"Updated weights for {len(weights_to_update)} songs in Supabase.")
-
-# --- 4. Generate lyrics embeddings ---
-model_lyrics = SentenceTransformer("all-mpnet-base-v2")
-lyrics_vectors = []
-
-for _, row in songs_df.iterrows():
-    title = row['song_name'].split("(")[0].strip()
-    artist = row['artist'].split(",")[0].strip()
-    print(f"Fetching lyrics for: {title} by {artist}")
-    lyrics = fetch_lyrics_from_genius(title, artist)
-    if not lyrics:
-        print(f"DEBUG: No lyrics found for {title} by {artist}.")
-    vec = model_lyrics.encode(lyrics).tolist()
-    id_hash = int(hashlib.sha1(row['song_id'].encode()).hexdigest(), 16) % (10 ** 8)
-    payload = row.to_dict()
-    for update in weights_to_update:
-        if update['song_id'] == row['song_id']:
-            payload.update(update)
-            break
-    payload['lyrics'] = lyrics
-    lyrics_vectors.append(PointStruct(id=id_hash, vector=vec, payload=payload))
-
-print(f"Generated lyrics embeddings for {len(lyrics_vectors)} songs.")
-
-if not qdrant.collection_exists(collection_name=LYRICS_COLLECTION):
-    qdrant.create_collection(
-        collection_name=LYRICS_COLLECTION,
-        vectors_config=VectorParams(size=VECTOR_DIM_LYRICS, distance=Distance.COSINE)
-    )
-if lyrics_vectors:
-    qdrant.upsert(collection_name=LYRICS_COLLECTION, points=lyrics_vectors)
-    print("Uploaded lyrics embeddings to Qdrant.")
-else:
-    print("No lyrics embeddings to upload.")
