@@ -414,7 +414,7 @@ if __name__ == "__main__":
                 .upsert(to_upsert, on_conflict=["song_id"])
                 .execute()
             )
-            if resp.error:
+            if getattr(resp, "error", None):
                 print("❌ Failed to upsert into songs:", resp.error)
             else:
                 print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
@@ -424,10 +424,10 @@ if __name__ == "__main__":
             supabase
             .table("playlist_songs")
             .upsert(entries, on_conflict=["playlist_id","song_id","user_id"])
-            .select("playlist_id,song_id,user_id,source")
             .execute()
         )
-        if resp.error:
+        
+        if getattr(resp, "error", None):
             print("❌ Failed to append tracks:", resp.error)
         else:
             print(f"✅ Appended {len(resp.data)} tracks to playlist {ctx['playlist_id']}")
