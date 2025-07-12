@@ -419,14 +419,23 @@ if __name__ == "__main__":
             else:
                 print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
 
-        # 3) Upsert everything into `playlist_songs`
+        # 3) Upsert everything into `playlist_songs`, note removed conflict on user_id bc it's redundant
+        # Deduplicate entries by playlist_id & song_id
+        seen = set()
+        unique_entries = []
+        for e in entries:
+            key = (e["playlist_id"], e["song_id"])
+            if key not in seen:
+                seen.add(key)
+                unique_entries.append(e)
+
+        # Now upsert just the unique ones
         resp = (
             supabase
             .table("playlist_songs")
-            .upsert(entries, on_conflict=["playlist_id","song_id","user_id"])
+            .upsert(unique_entries)   # no more duplicates within the batch
             .execute()
         )
-        
         if getattr(resp, "error", None):
             print("❌ Failed to append tracks:", resp.error)
         else:
