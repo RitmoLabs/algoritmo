@@ -31,7 +31,7 @@ def get_spotify_token() -> str:
     response.raise_for_status()
     return response.json().get("access_token")
 
-# --- POOL 1: Get playlists to update (last 24h) ---
+# --- POOL 1: Get playlists to update (last 24h) --
 def get_playlists_to_update() -> List[Dict]:
     cutoff = (datetime.utcnow() - timedelta(hours=24)).isoformat()
     res = (
