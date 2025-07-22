@@ -62,7 +62,9 @@ def get_top_songs_bucketed(supabase_client, user_id, context, top_n=20):
         # time‐of‐day
         "morning_weight", "afternoon_weight", "night_weight",
         # location
-        "home_weight", "gym_weight", "commute_weight"
+        "home_weight", "gym_weight", "commute_weight",
+        "work_weight", "school_weight", "cafe_weight",
+        "library_weight", "other_weight"
     ]
     res = (
         supabase_client
@@ -75,10 +77,14 @@ def get_top_songs_bucketed(supabase_client, user_id, context, top_n=20):
 
     # 1) Define maps for each dimension:
     location_map = {
-    "home":    "home_weight",
-    "gym":     "gym_weight",
-    "commute": "commute_weight",
-    # … add any others you support
+        "home":     "home_weight",
+        "gym":      "gym_weight",
+        "commute":  "commute_weight",
+        "work":     "work_weight",
+        "school":   "school_weight",
+        "cafe":     "cafe_weight",
+        "library":  "library_weight",
+        "other":    "other_weight",
     }
 
     weather_map = {
