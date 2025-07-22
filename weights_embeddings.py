@@ -67,6 +67,11 @@ weight_mapping = {
     "location_category_home": "home_weight",
     "location_category_gym": "gym_weight",
     "location_category_commute": "commute_weight",
+    "location_category_work":    "work_weight",
+    "location_category_school":  "school_weight",
+    "location_category_cafe":    "cafe_weight",
+    "location_category_library":"library_weight",
+    "location_category_other":   "other_weight",
     
     # weather_category mapping
     "weather_category_cold": "cold_weight",
