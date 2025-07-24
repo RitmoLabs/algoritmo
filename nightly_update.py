@@ -49,7 +49,7 @@ def get_playlists_to_update() -> List[Dict]:
     print(f"🔍 Found {len(playlists)} playlists to update since {cutoff} UTC")
     return playlists
 
-# --- POOL 1: Context-weighted top songs ---
+# --- POOL 1: Context-weighted top songs --
 def get_top_songs_bucketed(supabase_client, user_id, context, top_n=20):
     # 1) Pull all relevant weight columns for this user
     cols = [
