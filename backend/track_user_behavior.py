@@ -149,6 +149,18 @@ def track_user_behavior(user_id, spotify_refresh_token):
     total_listened = 0
 
     while True:
+        status = (
+            supabase_client
+              .from_("active_listeners")
+              .select("is_listening")
+              .eq("user_id", user_id)
+              .single()
+              .execute()
+        )
+        if not status.data or not status.data.get("is_listening"):
+            print(f"🛑 User {user_id} no longer active—stopping tracking.")
+            break
+        
         track_data = get_currently_playing()
         
         if track_data:
