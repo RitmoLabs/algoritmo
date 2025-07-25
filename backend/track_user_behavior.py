@@ -1,6 +1,4 @@
-def track_user_behavior(user_id):
-    print(f"Tracking behavior for user {user_id}")
-    
+def track_user_behavior(user_id, spotify_refresh_token):
     import requests
     import os
     import json
@@ -16,7 +14,7 @@ def track_user_behavior(user_id):
     SPOTIFY_CURRENTLY_PLAYING_URL = "https://api.spotify.com/v1/me/player"
     SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
     SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
-    SPOTIFY_REFRESH_TOKEN = os.getenv("SPOTIFY_REFRESH_TOKEN")
+    SPOTIFY_REFRESH_TOKEN = spotify_refresh_token
     SUPABASE_URL = os.getenv("SUPABASE_URL")
     SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
@@ -154,7 +152,6 @@ def track_user_behavior(user_id):
         track_data = get_currently_playing()
         
         if track_data:
-            user_id = "test_user"
             song_id = track_data["song_id"]
             song_name = track_data["song_name"]
             artist = track_data["artist"]
