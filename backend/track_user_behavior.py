@@ -93,23 +93,18 @@ def track_user_behavior(user_id, spotify_refresh_token):
 
         print(f"🆕 Inserting {song_name} into listening history at {stored_timestamp}.")
         
-        response = supabase_client \
-            .table("spotify_listening_history") \
-            .insert(
-                {
-                "user_id": user_id,
-                "timestamp": stored_timestamp,
-                "song_id": song_id,
-                "song_name": song_name,
-                "artist": artist,
-                "skipped": None,
-                "replayed": None,
-                "duration_listened": None,
-                "played": None
-                },
-                { "returning": "minimal" }   # ← tell PostgREST not to return any columns
-            ) \
-            .execute()
+        response = supabase_client.table("spotify_listening_history").insert({
+            "user_id": user_id,
+            "timestamp": stored_timestamp,
+            "song_id": song_id,
+            "song_name": song_name,
+            "artist": artist,
+            "skipped": None,
+            "replayed": None,
+            "duration_listened": None,
+            "played": None
+            }
+        ).execute()
         
         if response.data:
             print(f"✅ Successfully inserted {song_name}.")
