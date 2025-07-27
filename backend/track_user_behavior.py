@@ -103,7 +103,9 @@ def track_user_behavior(user_id, spotify_refresh_token):
             "replayed": None,
             "duration_listened": None,
             "played": None
-        }).execute()
+        },
+            returning="minimal"
+        ).execute()
         
         if response.data:
             print(f"✅ Successfully inserted {song_name}.")
@@ -160,7 +162,7 @@ def track_user_behavior(user_id, spotify_refresh_token):
         if not status.data or not status.data.get("is_listening"):
             print(f"🛑 User {user_id} no longer active—stopping tracking.")
             break
-        
+
         track_data = get_currently_playing()
         
         if track_data:
