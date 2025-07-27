@@ -103,7 +103,7 @@ def track_user_behavior(user_id, spotify_refresh_token):
             "replayed": None,
             "duration_listened": None,
             "played": None
-        },
+            },
             returning="minimal"
         ).execute()
         
