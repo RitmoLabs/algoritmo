@@ -51,3 +51,9 @@ venv/
 
 #Other
 .cache
+frontend/android/app/debug.keystore
+*.xcworkspace
+*.xcodeproj/project.pbxproj
+*.xcode.env
+Podfile.lock
+*.jar

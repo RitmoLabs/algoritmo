@@ -4,3 +4,4 @@ __pycache__/
 downloads/.venv/
 .venv/
 .cache/
+frontend/ios/.xcode.env
