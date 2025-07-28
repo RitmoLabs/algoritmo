@@ -148,66 +148,66 @@ def track_user_behavior(user_id, spotify_refresh_token):
     SPOTIFY_ACCESS_TOKEN = None  # Reset for new session
     refresh_spotify_access_token(spotify_refresh_token)
     
-print("🎵 Starting real-time Spotify tracking...")
-previous_song_id = None
-previous_song_name = None
-previous_timestamp = None
-previous_progress_ms = 0
-previous_duration_ms = 0
-total_listened = 0
+    print("🎵 Starting real-time Spotify tracking...")
+    previous_song_id = None
+    previous_song_name = None
+    previous_timestamp = None
+    previous_progress_ms = 0
+    previous_duration_ms = 0
+    total_listened = 0
 
-while True:
-    status = (
-        supabase_client
-            .from_("active_listeners")
-            .select("is_listening")
-            .eq("user_id", user_id)
-            .single()
-            .execute()
-    )
-    if not status.data or not status.data.get("is_listening"):
-        print(f"🛑 User {user_id} no longer active—stopping tracking.")
-        break
+    while True:
+        status = (
+            supabase_client
+                .from_("active_listeners")
+                .select("is_listening")
+                .eq("user_id", user_id)
+                .single()
+                .execute()
+        )
+        if not status.data or not status.data.get("is_listening"):
+            print(f"🛑 User {user_id} no longer active—stopping tracking.")
+            break
 
-    track_data = get_currently_playing()
-    
-    if track_data:
-        supabase_client.table("active_listeners").update({
-            "last_checked": datetime.utcnow().isoformat()
-        }).eq("user_id", user_id).execute()
-
-        song_id = track_data["song_id"]
-        song_name = track_data["song_name"]
-        artist = track_data["artist"]
-        progress_ms = track_data["progress_ms"]
-        duration_ms = track_data["duration_ms"]
+        track_data = get_currently_playing()
         
-        # Check if the same song is replayed
-        if previous_song_id and previous_song_id == song_id and progress_ms < previous_progress_ms:
-            print("🔄 Detected replay of the same song. Updating previous session...")
-            update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened, replay_detected=True)
-            # Reset total listened and assign a new timestamp for the new session
-            total_listened = 0
-            stored_timestamp = track_data["timestamp"]
-        elif previous_song_id and previous_song_id != song_id:
-            print("🔄 Updating previous song before switching...")
-            update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
-            stored_timestamp = track_data["timestamp"]
-            total_listened = 0  
+        if track_data:
+            supabase_client.table("active_listeners").update({
+                "last_checked": datetime.utcnow().isoformat()
+            }).eq("user_id", user_id).execute()
+
+            song_id = track_data["song_id"]
+            song_name = track_data["song_name"]
+            artist = track_data["artist"]
+            progress_ms = track_data["progress_ms"]
+            duration_ms = track_data["duration_ms"]
+            
+            # Check if the same song is replayed
+            if previous_song_id and previous_song_id == song_id and progress_ms < previous_progress_ms:
+                print("🔄 Detected replay of the same song. Updating previous session...")
+                update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened, replay_detected=True)
+                # Reset total listened and assign a new timestamp for the new session
+                total_listened = 0
+                stored_timestamp = track_data["timestamp"]
+            elif previous_song_id and previous_song_id != song_id:
+                print("🔄 Updating previous song before switching...")
+                update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
+                stored_timestamp = track_data["timestamp"]
+                total_listened = 0  
+            else:
+                # For the first time or continuing the same session without a reset
+                stored_timestamp = previous_timestamp if previous_timestamp else track_data["timestamp"]
+            
+            total_listened += 30000  
+            
+            insert_song(user_id, song_id, song_name, artist, stored_timestamp)
+            
+            previous_song_id = song_id
+            previous_song_name = song_name
+            previous_timestamp = stored_timestamp
+            previous_progress_ms = progress_ms
+            previous_duration_ms = duration_ms
         else:
-            # For the first time or continuing the same session without a reset
-            stored_timestamp = previous_timestamp if previous_timestamp else track_data["timestamp"]
+            print("🚫 No song currently playing.")
         
-        total_listened += 30000  
-        
-        insert_song(user_id, song_id, song_name, artist, stored_timestamp)
-        
-        previous_song_id = song_id
-        previous_song_name = song_name
-        previous_timestamp = stored_timestamp
-        previous_progress_ms = progress_ms
-        previous_duration_ms = duration_ms
-    else:
-        print("🚫 No song currently playing.")
-    
-    time.sleep(30)
+        time.sleep(30)
