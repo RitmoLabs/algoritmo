@@ -48,8 +48,7 @@ if __name__ == "__main__":
 
     # 2. Track behavior for those still active
     for l in listeners:
-        if l.get("is_listening") is True:
-            user_id = l["user_id"]
-            refresh_token = l["spotify_refresh_token"]
-            print(f"▶️ Tracking behavior for {user_id}")
-            track_user_behavior(user_id, refresh_token)
+        user_id = l["user_id"]
+        refresh_token = l["spotify_refresh_token"]
+        print(f"▶️ Tracking behavior for {user_id}")
+        track_user_behavior(user_id, refresh_token)

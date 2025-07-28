@@ -171,6 +171,10 @@ def track_user_behavior(user_id, spotify_refresh_token):
         track_data = get_currently_playing()
         
         if track_data:
+            supabase_client.table("active_listeners").update({
+                "last_checked": datetime.utcnow().isoformat()
+            }).eq("user_id", user_id).execute()
+            
             song_id = track_data["song_id"]
             song_name = track_data["song_name"]
             artist = track_data["artist"]
