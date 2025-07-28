@@ -1,4 +1,3 @@
-def track_user_behavior(user_id, spotify_refresh_token):
     import requests
     import os
     import json
@@ -147,6 +146,12 @@ def track_user_behavior(user_id, spotify_refresh_token):
         else:
             print(f"❌ Failed to finalize listening behavior: {response}")
 
+    def track_user_behavior(user_id, spotify_refresh_token):
+        """Main loop for polling and logging behavior while music is playing."""
+        global SPOTIFY_ACCESS_TOKEN
+        SPOTIFY_ACCESS_TOKEN = None  # Reset for new session
+        refresh_spotify_access_token(spotify_refresh_token)
+        
     print("🎵 Starting real-time Spotify tracking...")
     previous_song_id = None
     previous_song_name = None
@@ -174,7 +179,7 @@ def track_user_behavior(user_id, spotify_refresh_token):
             supabase_client.table("active_listeners").update({
                 "last_checked": datetime.utcnow().isoformat()
             }).eq("user_id", user_id).execute()
-            
+
             song_id = track_data["song_id"]
             song_name = track_data["song_name"]
             artist = track_data["artist"]
