@@ -40,9 +40,6 @@ def refresh_spotify_access_token(spotify_refresh_token):
     else:
         print(f"❌ Failed to refresh token: {response.text}")
 
-# Get the initial access token
-refresh_spotify_access_token()
-
 def get_currently_playing():
     """Fetch the currently playing track from the Spotify API."""
     global SPOTIFY_ACCESS_TOKEN
