@@ -28,6 +28,7 @@ def refresh_spotify_access_token(spotify_refresh_token):
     url = "https://accounts.spotify.com/api/token"
     data = {
         "grant_type": "refresh_token",
+        "refresh_token": spotify_refresh_token,   # ← added refresh_token
         "client_id": SPOTIFY_CLIENT_ID,
         "client_secret": SPOTIFY_CLIENT_SECRET
     }
@@ -42,7 +43,10 @@ def refresh_spotify_access_token(spotify_refresh_token):
 def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
     global SPOTIFY_ACCESS_TOKEN
-    
+    # Ensure we have a valid token before making the request
+    if SPOTIFY_ACCESS_TOKEN is None:
+        refresh_spotify_access_token(spotify_refresh_token)
+
     headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
     response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
@@ -97,13 +101,13 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
         "replayed": None,
         "duration_listened": None,
         "played": None
-        }
+    }
     ).execute()
     
     if response.data:
         print(f"✅ Successfully inserted {song_name}.")
 
-    # ✅ Update last_checked now that insert was successful
+        # ✅ Update last_checked now that insert was successful
         supabase_client.table("active_listeners").update({
             "last_checked": datetime.utcnow().isoformat()
         }).eq("user_id", user_id).execute()
@@ -168,7 +172,7 @@ def track_user_behavior(user_id, spotify_refresh_token):
             print(f"🛑 User {user_id} no longer active—stopping tracking.")
             break
 
-        track_data = get_currently_playing()
+        track_data = get_currently_playing(spotify_refresh_token)  # ← pass token
         
         if track_data:
             supabase_client.table("active_listeners").update({
