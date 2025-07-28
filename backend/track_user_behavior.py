@@ -49,7 +49,7 @@ def get_currently_playing(spotify_refresh_token):
     # Refresh token if expired
     if response.status_code == 401:
         print("🔄 Token expired. Refreshing...")
-        refresh_spotify_access_token()
+        refresh_spotify_access_token(spotify_refresh_token)
         headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
         response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
