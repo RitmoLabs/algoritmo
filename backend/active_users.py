@@ -3,7 +3,7 @@ import os
 from dotenv import load_dotenv
 from supabase import create_client
 from track_user_behavior import track_user_behavior
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 load_dotenv()
 
