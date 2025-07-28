@@ -28,7 +28,6 @@ def refresh_spotify_access_token(spotify_refresh_token):
     url = "https://accounts.spotify.com/api/token"
     data = {
         "grant_type": "refresh_token",
-        "refresh_token": SPOTIFY_REFRESH_TOKEN,
         "client_id": SPOTIFY_CLIENT_ID,
         "client_secret": SPOTIFY_CLIENT_SECRET
     }
@@ -40,7 +39,7 @@ def refresh_spotify_access_token(spotify_refresh_token):
     else:
         print(f"❌ Failed to refresh token: {response.text}")
 
-def get_currently_playing():
+def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
     global SPOTIFY_ACCESS_TOKEN
     
