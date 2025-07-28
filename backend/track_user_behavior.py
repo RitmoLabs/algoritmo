@@ -2,7 +2,7 @@ import requests
 import os
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 from supabase import create_client
 
@@ -28,11 +28,10 @@ def refresh_spotify_access_token(spotify_refresh_token):
     url = "https://accounts.spotify.com/api/token"
     data = {
         "grant_type": "refresh_token",
-        "refresh_token": spotify_refresh_token,   # ← added refresh_token
+        "refresh_token": spotify_refresh_token,
         "client_id": SPOTIFY_CLIENT_ID,
         "client_secret": SPOTIFY_CLIENT_SECRET
     }
-    
     response = requests.post(url, data=data)
     if response.status_code == 200:
         SPOTIFY_ACCESS_TOKEN = response.json().get("access_token")
@@ -40,17 +39,16 @@ def refresh_spotify_access_token(spotify_refresh_token):
     else:
         print(f"❌ Failed to refresh token: {response.text}")
 
+
 def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
     global SPOTIFY_ACCESS_TOKEN
-    # Ensure we have a valid token before making the request
     if SPOTIFY_ACCESS_TOKEN is None:
         refresh_spotify_access_token(spotify_refresh_token)
 
     headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
     response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
-    # Refresh token if expired
     if response.status_code == 401:
         print("🔄 Token expired. Refreshing...")
         refresh_spotify_access_token(spotify_refresh_token)
@@ -71,27 +69,20 @@ def get_currently_playing(spotify_refresh_token):
             }
     except Exception as e:
         print(f"❌ Error parsing JSON response: {e}")
-    
     return None
+
 
 def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
     """Insert a new song into Supabase if it doesn't already exist."""
-    print(f"🔍 Checking if {song_name} exists at {stored_timestamp}...")
-
     existing_entry = supabase_client.table("spotify_listening_history") \
         .select("timestamp") \
         .eq("user_id", user_id) \
         .eq("song_id", song_id) \
         .eq("timestamp", stored_timestamp) \
         .execute()
-
     if existing_entry.data:
-        print(f"⏭️ Skipping {song_name}, already exists at {stored_timestamp}.")
-        return  
-
-    print(f"🆕 Inserting {song_name} into listening history at {stored_timestamp}.")
-    
-    response = supabase_client.table("spotify_listening_history").insert({
+        return
+    supabase_client.table("spotify_listening_history").insert({
         "user_id": user_id,
         "timestamp": stored_timestamp,
         "song_id": song_id,
@@ -101,57 +92,28 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
         "replayed": None,
         "duration_listened": None,
         "played": None
-    }
-    ).execute()
-    
-    if response.data:
-        print(f"✅ Successfully inserted {song_name}.")
+    }).execute()
 
-        # ✅ Update last_checked now that insert was successful
-        supabase_client.table("active_listeners").update({
-            "last_checked": datetime.utcnow().isoformat()
-        }).eq("user_id", user_id).execute()
-        print(f"🕒 Updated last_checked for {user_id}")
-    else:
-        print(f"❌ Failed to insert {song_name}: {response}")
 
 def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened, replay_detected=False):
-    """Finalize and update the previous song's session before switching to a new one."""
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
-    # If a replay is detected, mark it as replayed
-    if replay_detected:
-        replayed = True
-    else:
-        replayed = total_listened > duration_ms
-    played = not skipped or replayed
-
-    if skipped:
-        replayed = False
-        played = False
-
-    print(f"🔎 DEBUG: Updating user_id={user_id}, song_name={song_name}, stored_timestamp={stored_timestamp}")
-    print(f"   🎵 Skipped: {skipped}, Played: {played}, Replayed: {replayed}, Total Listened: {total_listened}")
-
-    response = supabase_client.table("spotify_listening_history").update({
+    replayed = replay_detected or (total_listened > duration_ms)
+    played = not (skipped and not replayed)
+    supabase_client.table("spotify_listening_history").update({
         "skipped": skipped,
         "duration_listened": total_listened,
         "played": played,
         "replayed": replayed
     }).eq("user_id", user_id).eq("song_id", song_id).eq("timestamp", stored_timestamp).execute()
 
-    if response.data:
-        print(f"✅ Finalized listening behavior for {song_name} (Skipped: {skipped}, Played: {played}, Replayed: {replayed})")
-    else:
-        print(f"❌ Failed to finalize listening behavior: {response}")
 
 def track_user_behavior(user_id, spotify_refresh_token):
     """Main loop for polling and logging behavior while music is playing."""
     global SPOTIFY_ACCESS_TOKEN
-    SPOTIFY_ACCESS_TOKEN = None  # Reset for new session
+    SPOTIFY_ACCESS_TOKEN = None
     refresh_spotify_access_token(spotify_refresh_token)
-    
-    print("🎵 Starting real-time Spotify tracking...")
+
     previous_song_id = None
     previous_song_name = None
     previous_timestamp = None
@@ -160,57 +122,60 @@ def track_user_behavior(user_id, spotify_refresh_token):
     total_listened = 0
 
     while True:
+        # Inactivity timeout: mark inactive after 10m
+        row = supabase_client.table("active_listeners") \
+            .select("last_checked") \
+            .eq("user_id", user_id) \
+            .single() \
+            .execute()
+        lc = row.data.get("last_checked") if row.data else None
+        if lc:
+            if isinstance(lc, str):
+                lc = datetime.fromisoformat(lc.replace("Z","+00:00"))
+            if datetime.now(timezone.utc) - lc > timedelta(minutes=10):
+                supabase_client.table("active_listeners").update({"is_listening": False}) \
+                    .eq("user_id", user_id).execute()
+                print("🛑 No activity for 10m: marking inactive")
+                break
+
         status = (
             supabase_client
-                .from_("active_listeners")
+                .table("active_listeners")
                 .select("is_listening")
                 .eq("user_id", user_id)
                 .single()
                 .execute()
         )
         if not status.data or not status.data.get("is_listening"):
-            print(f"🛑 User {user_id} no longer active—stopping tracking.")
             break
 
-        track_data = get_currently_playing(spotify_refresh_token)  # ← pass token
-        
+        track_data = get_currently_playing(spotify_refresh_token)
         if track_data:
-            supabase_client.table("active_listeners").update({
-                "last_checked": datetime.utcnow().isoformat()
-            }).eq("user_id", user_id).execute()
+            supabase_client.table("active_listeners").update({"last_checked": datetime.utcnow().isoformat()}) \
+                .eq("user_id", user_id).execute()
 
-            song_id = track_data["song_id"]
-            song_name = track_data["song_name"]
-            artist = track_data["artist"]
-            progress_ms = track_data["progress_ms"]
-            duration_ms = track_data["duration_ms"]
-            
-            # Check if the same song is replayed
-            if previous_song_id and previous_song_id == song_id and progress_ms < previous_progress_ms:
-                print("🔄 Detected replay of the same song. Updating previous session...")
-                update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened, replay_detected=True)
-                # Reset total listened and assign a new timestamp for the new session
+            sid = track_data["song_id"]
+            name = track_data["song_name"]
+            prog = track_data["progress_ms"]
+            dur = track_data["duration_ms"]
+            ts = track_data["timestamp"]
+
+            if previous_song_id == sid and prog < previous_progress_ms:
+                update_previous_song(user_id, sid, name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened, replay_detected=True)
                 total_listened = 0
-                stored_timestamp = track_data["timestamp"]
-            elif previous_song_id and previous_song_id != song_id:
-                print("🔄 Updating previous song before switching...")
+                previous_timestamp = ts
+            elif previous_song_id and previous_song_id != sid:
                 update_previous_song(user_id, previous_song_id, previous_song_name, previous_timestamp, previous_progress_ms, previous_duration_ms, total_listened)
-                stored_timestamp = track_data["timestamp"]
-                total_listened = 0  
-            else:
-                # For the first time or continuing the same session without a reset
-                stored_timestamp = previous_timestamp if previous_timestamp else track_data["timestamp"]
-            
-            total_listened += 30000  
-            
-            insert_song(user_id, song_id, song_name, artist, stored_timestamp)
-            
-            previous_song_id = song_id
-            previous_song_name = song_name
-            previous_timestamp = stored_timestamp
-            previous_progress_ms = progress_ms
-            previous_duration_ms = duration_ms
-        else:
-            print("🚫 No song currently playing.")
-        
+                total_listened = 0
+                previous_timestamp = ts
+            elif not previous_song_id:
+                previous_timestamp = ts
+
+            total_listened += 30000
+            insert_song(user_id, sid, name, track_data["artist"], previous_timestamp)
+
+            previous_song_id = sid
+            previous_song_name = name
+            previous_progress_ms = prog
+            previous_duration_ms = dur
         time.sleep(30)
