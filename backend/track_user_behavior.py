@@ -110,11 +110,10 @@ def track_user_behavior(user_id, spotify_refresh_token):
             print(f"✅ Successfully inserted {song_name}.")
 
         # ✅ Update last_checked now that insert was successful
-        supabase_client.table("active_listeners").update({
-            "last_checked": datetime.utcnow().isoformat()
-        }).eq("user_id", user_id).execute()
-        print(f"🕒 Updated last_checked for {user_id}")
-
+            supabase_client.table("active_listeners").update({
+                "last_checked": datetime.utcnow().isoformat()
+            }).eq("user_id", user_id).execute()
+            print(f"🕒 Updated last_checked for {user_id}")
         else:
             print(f"❌ Failed to insert {song_name}: {response}")
 
