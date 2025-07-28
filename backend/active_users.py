@@ -22,7 +22,7 @@ def get_active_listeners():
 
 def mark_inactive_users(listeners, inactivity_minutes=10):
     """Set is_listening = false if last_checked is too old."""
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=inactivity_minutes)
 
     for listener in listeners:
