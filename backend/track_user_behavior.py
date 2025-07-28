@@ -13,7 +13,6 @@ load_dotenv()
 SPOTIFY_CURRENTLY_PLAYING_URL = "https://api.spotify.com/v1/me/player"
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
-SPOTIFY_REFRESH_TOKEN = spotify_refresh_token
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
@@ -23,7 +22,7 @@ supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 # Global Access Token
 SPOTIFY_ACCESS_TOKEN = None
 
-def refresh_spotify_access_token():
+def refresh_spotify_access_token(spotify_refresh_token):
     """Refresh the Spotify access token using the refresh token."""
     global SPOTIFY_ACCESS_TOKEN
     url = "https://accounts.spotify.com/api/token"
