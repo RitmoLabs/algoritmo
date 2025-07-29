@@ -13,9 +13,7 @@
     },
     "production": {
       "autoIncrement": true,
-      "ios": {
-        "buildType": "release"
-      }
+      "distribution": "store"
     }
   },
   "submit": {
