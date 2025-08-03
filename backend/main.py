@@ -14,7 +14,7 @@ SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 test_user_id = os.getenv("TEST_USER_ID")
 
-# Step 0: Ensure fallback songs are populated
+# Step 0: Ensure fallback songs are populated.
 print("🎯 Step 0: Checking/Populating fallback_songs table...")
 fetch_recent_spotify_songs(supabase_client, test_user_id)
 print("✅ Step 0 complete: fallback_songs checked.\n")
