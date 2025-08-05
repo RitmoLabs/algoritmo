@@ -58,47 +58,6 @@ def check_context_change(user_id, new_context):
     
     return True  # Context changed or no cache
 
-def generate_playlist_for_user(user_id, context):
-    """Generate playlist for user's context using your main.py logic"""
-    try:
-        print(f"🎵 Checking playlist for user {user_id}")
-        
-        # Step 0: Ensure fallback songs exist
-        print(f"📀 Checking fallback songs for {user_id}")
-        fetch_recent_spotify_songs(supabase, user_id)
-        
-        # Step 1: Check if playlist already exists for this context
-        context_dict = {
-            "location_category": context["location_category"],
-            "weather_category": context["weather_category"], 
-            "time_of_day_category": context["time_of_day_category"],
-            "day_of_week_category": context["day_of_week_category"]
-        }
-        
-        existing = fetch_playlist_for_context(supabase, user_id, context_dict)
-        if existing:
-            print(f"📀 Playlist already exists for context: {existing['playlist_name']}")
-            return existing
-        
-        # Step 2: Create new playlist
-        print(f"🛠️ Creating new playlist for context: {context_dict}")
-        new_playlist = create_playlist_from_fallback(supabase, user_id, context_dict)
-        
-        if new_playlist:
-            print(f"🎉 Created playlist: {new_playlist['playlist_name']}")
-            
-            # TODO: Send push notification
-            send_playlist_notification(user_id, new_playlist['playlist_name'])
-            
-            return new_playlist
-        else:
-            print(f"❌ Failed to create playlist for {user_id}")
-            return None
-            
-    except Exception as e:
-        print(f"❌ Error generating playlist for {user_id}: {e}")
-        return None
-
 def send_playlist_notification(user_id, playlist_name):
     """Send push notification for new playlist"""
     # TODO: Implement Firebase push notification
