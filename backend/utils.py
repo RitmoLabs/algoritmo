@@ -10,7 +10,7 @@ from dateutil.parser import isoparse
 
 def fetch_recent_spotify_songs(supabase_client, user_id):
     existing = (
-      supabase_client
+        supabase_client
         .from_("fallback_songs")
         .select("song_id")
         .eq("user_id", user_id)
@@ -20,7 +20,21 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
     if existing.data:
         return []
 
-    refresh_token = os.getenv("SPOTIFY_REFRESH_TOKEN")
+    # Get user's refresh token from active_listeners table
+    user_token = (
+        supabase_client
+        .from_("active_listeners")
+        .select("spotify_refresh_token")
+        .eq("user_id", user_id)
+        .single()
+        .execute()
+    )
+    
+    if not user_token.data or not user_token.data.get("spotify_refresh_token"):
+        print(f"❌ No refresh token found for user {user_id}")
+        return []
+    
+    refresh_token = user_token.data["spotify_refresh_token"]
     client_id = os.getenv("SPOTIFY_CLIENT_ID")
     client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
 
