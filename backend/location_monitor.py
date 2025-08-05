@@ -8,12 +8,11 @@ from dotenv import load_dotenv
 from supabase import create_client
 
 # Import your existing main.py logic
-from main import (
-    get_current_context_snapshot,
-    fetch_playlist_for_context, 
-    create_playlist_from_fallback,
-    fetch_recent_spotify_songs
-)
+from main import generate_playlist_for_user_context
+
+def generate_playlist_for_user(user_id, context):
+    """Generate playlist for user's context"""
+    return generate_playlist_for_user_context(user_id)
 
 load_dotenv()
 
