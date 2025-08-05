@@ -1,20 +1,11 @@
-# Core
-python-dotenv
-requests
+# Core dependencies (for active_users.py)
+python-dotenv==1.0.0
+requests==2.31.0
+supabase==1.2.0
+python-dateutil==2.8.2
 
-# Supabase
-supabase
-
-python-dateutil
-
+# New dependencies (for api.py)
 flask==2.3.3
 gunicorn==21.2.0
-supabase==1.2.0
-requests==2.31.0
-python-dotenv==1.0.0
 openai==0.28.1
-pandas==2.0.3
-numpy==1.24.4
-scikit-learn==1.3.0
 pytz==2023.3
-redis==4.6.0
