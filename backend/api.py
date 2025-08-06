@@ -2,6 +2,8 @@
 from flask import Flask, request, jsonify
 from datetime import datetime, timezone
 import os
+import requests
+import math
 from dotenv import load_dotenv
 from supabase import create_client
 from location_monitor import generate_playlist_for_user, check_context_change
@@ -10,6 +12,97 @@ load_dotenv()
 
 app = Flask(__name__)
 supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
+
+# API Keys for backend location processing
+GOOGLE_PLACES_API_KEY = os.getenv("GOOGLE_PLACES_API_KEY")
+WEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
+
+def haversine(lat1, lon1, lat2, lon2):
+    """Calculate distance in km between two lat/lon points"""
+    R = 6371  # Earth's radius in km
+    phi1 = lat1 * math.pi / 180
+    phi2 = lat2 * math.pi / 180
+    dphi = (lat2 - lat1) * math.pi / 180
+    dlmb = (lon2 - lon1) * math.pi / 180
+    
+    a = math.sin(dphi/2) * math.sin(dphi/2) + math.cos(phi1) * math.cos(phi2) * math.sin(dlmb/2) * math.sin(dlmb/2)
+    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+def get_location_category_backend(lat, lng):
+    """Categorize location using Google Places API (backend)"""
+    try:
+        url = f"https://maps.googleapis.com/maps/api/place/nearbysearch/json?location={lat},{lng}&radius=50&key={GOOGLE_PLACES_API_KEY}"
+        response = requests.get(url)
+        data = response.json()
+        
+        print(f"🏢 Places API response status: {response.status_code}")
+        
+        if response.status_code != 200:
+            print(f"❌ Places API error: {data}")
+            return "Other"
+
+        closest = float('inf')
+        best_types = []
+        
+        for result in data.get('results', []):
+            types = result.get('types', [])
+            plat = result['geometry']['location']['lat']
+            plon = result['geometry']['location']['lng']
+            distance = haversine(lat, lng, plat, plon)
+            
+            print(f"   • {result.get('name')} | {types} | {distance:.3f}km")
+            
+            if distance <= 0.05 and distance < closest:
+                closest = distance
+                best_types = types
+
+        # Map types to categories (same logic as your Pythonista script)
+        category = "Other"
+        
+        if any(t in best_types for t in ["gym", "health_club"]):
+            category = "Gym"
+        elif any(t in best_types for t in ["school", "university"]):
+            category = "School"
+        elif any(t in best_types for t in ["library", "public_library"]):
+            category = "Library"
+        elif any(t in best_types for t in ["office", "workplace"]):
+            category = "Work"
+        elif any(t in best_types for t in ["cafe", "coffee", "coffee_shop"]):
+            category = "Cafe"
+        elif any(t in best_types for t in ["subway_station", "bus_station", "train_station"]):
+            category = "Commute"
+        elif any(t in best_types for t in ["street_address", "premise", "residential"]):
+            category = "Home"
+
+        print(f"🏢 Categorized as: {category}")
+        return category
+        
+    except Exception as e:
+        print(f"❌ Places API error: {e}")
+        return "Other"
+
+def get_weather_backend(lat, lng):
+    """Get weather using WeatherAPI (backend)"""
+    try:
+        url = f"http://api.weatherapi.com/v1/current.json?key={WEATHER_API_KEY}&q={lat},{lng}"
+        response = requests.get(url)
+        data = response.json()
+        
+        print(f"🌤️ Weather API response status: {response.status_code}")
+        
+        if response.status_code != 200:
+            print(f"❌ Weather API error: {data}")
+            return {"city": "Unknown", "weather": "Unknown", "temperature": None}
+        
+        return {
+            "city": data.get("location", {}).get("name", "Unknown"),
+            "weather": data["current"]["condition"]["text"],
+            "temperature": data["current"]["temp_c"]
+        }
+        
+    except Exception as e:
+        print(f"❌ Weather API error: {e}")
+        return {"city": "Unknown", "weather": "Unknown", "temperature": None}
 
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
@@ -23,44 +116,44 @@ def handle_location_update():
         
         print(f"📱 Received location update for user: {user_id}")
         
-        # Get user's latest context from database
+        # Get user's latest raw location from database
         latest = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
         
         if not latest.data:
             return jsonify({"message": "No location data found"}), 404
         
-        context = latest.data[0]
-        context_dict = {
-            "location_category": context["location_category"],
-            "weather_category": context["weather_category"],
-            "time_of_day_category": context["time_of_day_category"],
-            "day_of_week_category": context["day_of_week_category"]
-        }
+        location = latest.data[0]
+        lat = location['latitude']
+        lng = location['longitude']
         
-        # Check if context actually changed
-        if check_context_change(user_id, context_dict):
-            print(f"🔄 Context change detected, generating playlist...")
-            result = generate_playlist_for_user(user_id, context)
-            
-            if result:
-                return jsonify({
-                    "status": "success",
-                    "message": "New playlist created",
-                    "playlist": {
-                        "name": result["playlist_name"],
-                        "id": result["playlist_id"]
-                    }
-                })
-            else:
-                return jsonify({
-                    "status": "error", 
-                    "message": "Failed to create playlist"
-                }), 500
-        else:
-            return jsonify({
-                "status": "success",
-                "message": "No context change, playlist exists"
-            })
+        print(f"📍 Processing location: {lat}, {lng}")
+        
+        # Call Google Places and Weather APIs from backend (secure)
+        location_category = get_location_category_backend(lat, lng)
+        weather_data = get_weather_backend(lat, lng)
+        
+        print(f"🏢 Location category: {location_category}")
+        print(f"🌤️ Weather: {weather_data}")
+        
+        # Update the record with categorized data
+        update_result = supabase.table("user_locations").update({
+            'location_category': location_category,
+            'city': weather_data['city'],
+            'weather': weather_data['weather'],
+            'temperature': weather_data['temperature']
+        }).eq('id', location['id']).execute()
+        
+        print(f"✅ Updated location record with categories")
+        
+        # Now check if this creates a new context for playlist generation
+        # The location_monitor background service will pick this up automatically
+        
+        return jsonify({
+            "status": "success",
+            "message": "Location categorized successfully",
+            "location_category": location_category,
+            "weather": weather_data['weather']
+        })
             
     except Exception as e:
         print(f"❌ API Error: {e}")
