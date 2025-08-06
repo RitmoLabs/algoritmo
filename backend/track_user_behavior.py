@@ -19,12 +19,8 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 # Initialize Supabase client
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# Global Access Token
-SPOTIFY_ACCESS_TOKEN = None
-
 def refresh_spotify_access_token(spotify_refresh_token):
     """Refresh the Spotify access token using the refresh token."""
-    global SPOTIFY_ACCESS_TOKEN
     url = "https://accounts.spotify.com/api/token"
     data = {
         "grant_type": "refresh_token",
@@ -34,25 +30,31 @@ def refresh_spotify_access_token(spotify_refresh_token):
     }
     response = requests.post(url, data=data)
     if response.status_code == 200:
-        SPOTIFY_ACCESS_TOKEN = response.json().get("access_token")
+        access_token = response.json().get("access_token")
         print("✅ Successfully refreshed Spotify token.")
+        return access_token  # Return the token instead of storing globally
     else:
         print(f"❌ Failed to refresh token: {response.text}")
+        return None
 
 
 def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
-    global SPOTIFY_ACCESS_TOKEN
-    if SPOTIFY_ACCESS_TOKEN is None:
-        refresh_spotify_access_token(spotify_refresh_token)
-
-    headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
+    # Get a fresh token for THIS specific user
+    access_token = refresh_spotify_access_token(spotify_refresh_token)
+    
+    if not access_token:
+        return None
+        
+    headers = {"Authorization": f"Bearer {access_token}"}
     response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
     if response.status_code == 401:
         print("🔄 Token expired. Refreshing...")
-        refresh_spotify_access_token(spotify_refresh_token)
-        headers = {"Authorization": f"Bearer {SPOTIFY_ACCESS_TOKEN}"}
+        access_token = refresh_spotify_access_token(spotify_refresh_token)
+        if not access_token:
+            return None
+        headers = {"Authorization": f"Bearer {access_token}"}
         response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
 
     try:
@@ -70,7 +72,6 @@ def get_currently_playing(spotify_refresh_token):
     except Exception as e:
         print(f"❌ Error parsing JSON response: {e}")
     return None
-
 
 def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
     """Insert a new song into Supabase if it doesn't already exist."""
