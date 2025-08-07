@@ -82,7 +82,7 @@ else:
     response = requests.get(url, headers=headers)
     if response.status_code != 200:
         print(f"❌ Spotify API error: {response.status_code} - {response.text}")
-        return []
+            return []
 
     tracks = response.json()["items"]
     rows = []
