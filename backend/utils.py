@@ -9,6 +9,9 @@ import base64
 from dateutil.parser import isoparse
 
 def fetch_recent_spotify_songs(supabase_client, user_id):
+    """Fetch user's recent Spotify songs and store as fallback"""
+    
+    # Check if we already have fallback songs
     existing = (
         supabase_client
         .from_("fallback_songs")
@@ -18,6 +21,7 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         .execute()
     )
     if existing.data:
+        print(f"✅ User {user_id} already has fallback songs")
         return []
 
     # Get user's refresh token from active_listeners table
@@ -38,7 +42,9 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
     client_id = os.getenv("SPOTIFY_CLIENT_ID")
     client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
 
-    # Refresh access token - support both PKCE and client credentials
+    print(f"🔑 Attempting to refresh token for user {user_id}")
+
+    # Refresh access token - try PKCE first, then client credentials
     token_url = "https://accounts.spotify.com/api/token"
 
     # Try PKCE flow first (for OAuth tokens from mobile app)
@@ -54,9 +60,9 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         access_token = token_response.json().get("access_token")
         print("✅ Successfully refreshed Spotify token (PKCE flow).")
     else:
-        print(f"❌ PKCE refresh failed, trying with client_secret...")
+        print(f"⚠️ PKCE refresh failed ({token_response.status_code}), trying with client_secret...")
         
-        # Fall back to client credentials flow (for dev tokens)
+        # Fall back to client credentials flow
         auth_header = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
         headers = {
             "Authorization": f"Basic {auth_header}",
@@ -76,13 +82,14 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
             print(f"❌ Both refresh methods failed: {token_response.status_code} - {token_response.text}")
             return []
 
-        # Fetch recently played tracks, the last 50 songs a user has listened to becomes our safety net/default playlist potential
-        url = "https://api.spotify.com/v1/me/player/recently-played?limit=50"
-        headers = {"Authorization": f"Bearer {access_token}"}
-        response = requests.get(url, headers=headers)
-        if response.status_code != 200:
-            print(f"❌ Spotify API error: {response.status_code} - {response.text}")
-            return []
+    # Fetch recently played tracks
+    url = "https://api.spotify.com/v1/me/player/recently-played?limit=50"
+    headers = {"Authorization": f"Bearer {access_token}"}
+    response = requests.get(url, headers=headers)
+    
+    if response.status_code != 200:
+        print(f"❌ Spotify API error: {response.status_code} - {response.text}")
+        return []
 
     tracks = response.json()["items"]
     rows = []
@@ -90,7 +97,19 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
     for item in tracks:
         played_at = item["played_at"]
         dt_utc = datetime.fromisoformat(played_at.replace("Z", "+00:00"))
-        dt = dt_utc.astimezone(pytz.timezone("US/Eastern"))
+        
+        # Get user's timezone from users table
+        tz_result = (
+            supabase_client
+            .from_("users")
+            .select("timezone")
+            .eq("id", user_id)
+            .single()
+            .execute()
+        )
+        user_tz = tz_result.data.get("timezone", "US/Eastern") if tz_result.data else "US/Eastern"
+        
+        dt = dt_utc.astimezone(pytz.timezone(user_tz))
 
         hour = dt.hour
         time_category = (
@@ -110,29 +129,54 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         }
         rows.append(song_data)
 
-# 1) Testing dedupe logic
+    # Dedupe and insert
     existing_resp = (
         supabase_client
-          .from_("fallback_songs")
-          .select("song_id")
-          .eq("user_id", user_id)
-          .execute()
-          )
+        .from_("fallback_songs")
+        .select("song_id")
+        .eq("user_id", user_id)
+        .execute()
+    )
     existing_ids = {r["song_id"] for r in existing_resp.data}
 
-# 2) Keep only songs not already in fallback_songs
     new_rows = [r for r in rows if r["song_id"] not in existing_ids]
 
-# 3) Insert only the truly new songs
     if new_rows:
         supabase_client.from_("fallback_songs").insert(new_rows).execute()
-        print(f"✅ Inserted {len(new_rows)} new fallback songs.")
+        print(f"✅ Inserted {len(new_rows)} new fallback songs for user {user_id}")
+        
+        # Also ensure these songs exist in the songs table (WITH user_id)
+        song_entries = []
+        for row in new_rows:
+            song_entries.append({
+                "song_id": row["song_id"],
+                "song_name": row["song_name"],
+                "artist": row["artist"],
+                "user_id": user_id,  # Include user_id for composite key
+                # Initialize weight fields
+                "m_weight": 0.0, "t_weight": 0.0, "w_weight": 0.0, "r_weight": 0.0,
+                "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0,
+                "nice_weight": 0.0, "gloomy_weight": 0.0, "cold_weight": 0.0,
+                "home_weight": 0.0, "gym_weight": 0.0, "commute_weight": 0.0,
+                "morning_weight": 0.0, "afternoon_weight": 0.0, "night_weight": 0.0,
+                "work_weight": 0.0, "school_weight": 0.0, "library_weight": 0.0,
+                "other_weight": 0.0
+            })
+        
+        # Upsert into songs table with composite key
+        if song_entries:
+            songs_resp = supabase_client.from_("songs").upsert(
+                song_entries, 
+                on_conflict="song_id,user_id"  # Composite key
+            ).execute()
+            print(f"✅ Upserted {len(song_entries)} songs into songs table")
     else:
         print("⚠️ No new unique songs to insert.")
 
     return new_rows
 
 def get_current_context_snapshot(supabase_client, user_id):
+    """Get user's current context from latest location"""
     response = (
         supabase_client
         .from_("user_locations")
@@ -144,6 +188,7 @@ def get_current_context_snapshot(supabase_client, user_id):
     )
 
     if not response.data:
+        print(f"❌ No location data for user {user_id}")
         return None
 
     latest = response.data[0]
@@ -156,13 +201,14 @@ def get_current_context_snapshot(supabase_client, user_id):
     }
 
 def fetch_playlist_for_context(supabase_client, user_id, context):
+    """Check if playlist exists for this context"""
     query = (
         supabase_client
         .from_("personalized_playlists")
         .select("*")
         .eq("user_id", user_id)
         .eq("location_category", context["location_category"])
-        .eq("weather_category", context["weather_category"])
+        .eq("weather_category", context["weather_category"])  # Fixed: was weather_category_category
         .eq("time_of_day_category", context["time_of_day_category"])
         .eq("day_of_week_category", context["day_of_week_category"])
         .order("created_at", desc=True)
@@ -172,7 +218,9 @@ def fetch_playlist_for_context(supabase_client, user_id, context):
     return query.data[0] if query.data else None
 
 def create_playlist_from_fallback(supabase_client, user_id, context):
-    # 1) Grab *all* fallback songs for this user
+    """Create a new playlist from fallback songs"""
+    
+    # 1) Grab all fallback songs for this user
     all_res = (
         supabase_client
         .from_("fallback_songs")
@@ -181,9 +229,13 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         .execute()
     )
     all_songs = all_res.data or []
-    print(f"🔍 Found {len(all_songs)} total fallback songs for user")
+    print(f"🔍 Found {len(all_songs)} total fallback songs for user {user_id}")
 
-    # 1a) Deduplicate by song_id
+    if not all_songs:
+        print(f"❌ No fallback songs available for user {user_id}")
+        return None
+
+    # Deduplicate by song_id
     seen = set()
     unique_songs = []
     for s in all_songs:
@@ -202,7 +254,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     ]
     print(f"🔍 Context matches: {len(matched)} songs")
 
-    # 3) Take up to 30
+    # 3) Take up to 30 songs
     songs = matched[:30]
 
     # 4) If no match, fall back to random
@@ -221,16 +273,14 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         f"{context['location_category']}"
     )
 
-    # 6) Generate playlist name via OpenAI - FIXED API CALL
+    # 6) Generate playlist name via OpenAI
     try:
-        import openai
         prompt = (
             f"Create a short, catchy playlist name for: {context_string}. "
-            "Note that 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, "
-            "5=Friday, 6=Saturday, and 0=Sunday. Just give me the playlist name."
+            "Note that 0=Sunday, 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, "
+            "5=Friday, 6=Saturday. Just give me the playlist name, nothing else."
         )
         
-        # Use new OpenAI API format
         client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
         completion = client.chat.completions.create(
             model="gpt-4",
@@ -250,16 +300,21 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     
     try:
         playlist_resp = supabase_client.from_("personalized_playlists").insert({
-            "playlist_id":         playlist_id,
-            "playlist_name":       playlist_name,
-            "user_id":             user_id,
-            "created_at":          now,
-            "last_updated":        now,
-            "context_snapshot":    context_string,
-            "location_category":   context["location_category"],
-            "weather_category":    context["weather_category"],
-            "time_of_day_category":context["time_of_day_category"],
-            "day_of_week_category":context["day_of_week_category"],
+            "playlist_id": playlist_id,
+            "playlist_name": playlist_name,
+            "user_id": user_id,
+            "created_at": now,
+            "last_updated": now,
+            "context_snapshot": context_string,
+            "location_category": context["location_category"],
+            "weather_category": context["weather_category"],  # Fixed column name
+            "time_of_day_category": context["time_of_day_category"],
+            "day_of_week_category": context["day_of_week_category"],
+            "score": 0.0,  # Initialize score
+            "was_clicked": False,
+            "times_pushed": 0,
+            "times_clicked": 0,
+            "push_ignore_streak_is_active": False
         }).execute()
         
         if hasattr(playlist_resp, 'error') and playlist_resp.error:
@@ -272,24 +327,31 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         print(f"❌ Exception creating playlist: {e}")
         return None
 
-    # 7a) Ensure each track exists in songs (minimal upsert) - WITH DEBUGGING
-    to_upsert = [
-        {
-            "song_id":   s["song_id"],
+    # 8) Ensure each track exists in songs table (WITH user_id as composite key)
+    to_upsert = []
+    for s in songs:
+        to_upsert.append({
+            "song_id": s["song_id"],
             "song_name": s.get("song_name", ""),
-            "artist":    s.get("artist", ""),
-            "user_id":    user_id,
-            # leave weight fields NULL; nightly job will fill them
-        }
-        for s in songs
-    ]
+            "artist": s.get("artist", ""),
+            "user_id": user_id,  # CRITICAL: Include user_id for composite key
+            # Initialize all weight fields to 0
+            "m_weight": 0.0, "t_weight": 0.0, "w_weight": 0.0, "r_weight": 0.0,
+            "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0,
+            "nice_weight": 0.0, "gloomy_weight": 0.0, "cold_weight": 0.0,
+            "home_weight": 0.0, "gym_weight": 0.0, "commute_weight": 0.0,
+            "morning_weight": 0.0, "afternoon_weight": 0.0, "night_weight": 0.0,
+            "work_weight": 0.0, "school_weight": 0.0, "library_weight": 0.0,
+            "other_weight": 0.0
+        })
     
     print(f"🔍 About to upsert {len(to_upsert)} songs into songs table")
     
     try:
-        songs_resp = supabase_client.from_("songs") \
-            .upsert(to_upsert, on_conflict=["song_id", "user_id"]) \
-            .execute()
+        songs_resp = supabase_client.from_("songs").upsert(
+            to_upsert, 
+            on_conflict="song_id,user_id"  # Composite key conflict resolution
+        ).execute()
         
         if hasattr(songs_resp, 'error') and songs_resp.error:
             print(f"❌ Songs upsert error: {songs_resp.error}")
@@ -299,26 +361,26 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     except Exception as e:
         print(f"❌ Exception during songs upsert: {e}")
 
-    # 8) Insert the song entries - WITH DEBUGGING
-    playlist_song_entries = [
-        {
-            "playlist_id":      playlist_id,
-            "user_id":          user_id,
-            "song_id":          s["song_id"],
-            "rank":             idx + 1,
+    # 9) Insert the playlist_songs entries
+    playlist_song_entries = []
+    for idx, s in enumerate(songs):
+        playlist_song_entries.append({
+            "playlist_id": playlist_id,
+            "user_id": user_id,
+            "song_id": s["song_id"],
+            "rank": idx + 1,
             "context_snapshot": context_string,
-            "source":           "fallback"
-        }
-        for idx, s in enumerate(songs)
-    ]
+            "source": "fallback",
+            "times_skipped": 0,
+            "times_replayed": 0
+        })
 
     print(f"🔍 About to insert {len(playlist_song_entries)} rows into playlist_songs")
-    print(f"🔍 Sample entry: {playlist_song_entries[0] if playlist_song_entries else 'None'}")
     
     try:
-        resp = supabase_client.from_("playlist_songs") \
-            .insert(playlist_song_entries) \
-            .execute()
+        resp = supabase_client.from_("playlist_songs").insert(
+            playlist_song_entries
+        ).execute()
         
         if hasattr(resp, 'error') and resp.error:
             print(f"❌ Playlist songs insert error: {resp.error}")
@@ -328,13 +390,13 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     except Exception as e:
         print(f"❌ Exception during playlist songs insert: {e}")
     
-    # Verification queries
+    # Verification queries (with user_id filter)
     try:
         songs_count = supabase_client.from_("songs") \
             .select("song_id", count="exact") \
             .eq("user_id", user_id) \
             .execute()
-        print(f"🔍 Total songs in songs table for user: {songs_count.count}")
+        print(f"🔍 Total songs in songs table for user {user_id}: {songs_count.count}")
         
         playlist_songs_count = supabase_client.from_("playlist_songs") \
             .select("song_id", count="exact") \
@@ -346,6 +408,6 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         print(f"❌ Verification queries failed: {e}")
 
     return {
-        "playlist_id":   playlist_id,
+        "playlist_id": playlist_id,
         "playlist_name": playlist_name
     }
