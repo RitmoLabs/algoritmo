@@ -238,7 +238,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         for s in songs
     ]
     supabase_client.from_("songs") \
-        .upsert(to_upsert, on_conflict=["song_id"]) \
+        .upsert(to_upsert, on_conflict=["song_id", "user_id"]) \
         .execute()
 
     # 8) Insert the song entries
