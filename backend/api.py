@@ -135,25 +135,72 @@ def handle_location_update():
         print(f"🏢 Location category: {location_category}")
         print(f"🌤️ Weather: {weather_data}")
         
+        # Get time context
+        now = datetime.now(timezone.utc)
+        hour = now.hour
+        time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
+        day_of_week_category = now.weekday()  # 0 = Monday, 6 = Sunday
+        
         # Update the record with categorized data
         update_result = supabase.table("user_locations").update({
             'location_category': location_category,
+            'weather_category': weather_data['weather'],  # Already categorized
             'city': weather_data['city'],
             'weather': weather_data['weather'],
-            'temperature': weather_data['temperature']
+            'temperature': weather_data['temperature'],
+            'time_of_day_category': time_of_day_category,
+            'day_of_week_category': day_of_week_category
         }).eq('id', location['id']).execute()
         
         print(f"✅ Updated location record with categories")
         
-        # Now check if this creates a new context for playlist generation
-        # The location_monitor background service will pick this up automatically
-        
-        return jsonify({
-            "status": "success",
-            "message": "Location categorized successfully",
+        # BUILD CONTEXT FOR PLAYLIST GENERATION
+        context = {
             "location_category": location_category,
-            "weather": weather_data['weather']
-        })
+            "weather_category": weather_data['weather'],  # Already categorized
+            "time_of_day_category": time_of_day_category,
+            "day_of_week_category": day_of_week_category
+        }
+        
+        print(f"🎯 Context: {context}")
+        
+        # CHECK IF CONTEXT CHANGED AND GENERATE PLAYLIST IMMEDIATELY
+        if check_context_change(user_id, context):
+            print(f"🔄 Context change detected - generating playlist immediately")
+            
+            try:
+                playlist_result = generate_playlist_for_user(user_id, context)
+                print(f"🎵 Playlist generation result: {playlist_result}")
+                
+                return jsonify({
+                    "status": "success",
+                    "message": "Location categorized and playlist generated",
+                    "location_category": location_category,
+                    "weather": weather_data['weather'],
+                    "playlist_generated": True,
+                    "playlist": playlist_result
+                })
+                
+            except Exception as playlist_error:
+                print(f"❌ Playlist generation failed: {playlist_error}")
+                # Still return success for location update, even if playlist fails
+                return jsonify({
+                    "status": "success",
+                    "message": "Location categorized, playlist generation failed",
+                    "location_category": location_category,
+                    "weather": weather_data['weather'],
+                    "playlist_generated": False,
+                    "error": str(playlist_error)
+                })
+        else:
+            print(f"⏭️ No context change - no new playlist needed")
+            return jsonify({
+                "status": "success",
+                "message": "Location categorized, no context change",
+                "location_category": location_category,
+                "weather": weather_data['weather'],
+                "playlist_generated": False
+            })
             
     except Exception as e:
         print(f"❌ API Error: {e}")

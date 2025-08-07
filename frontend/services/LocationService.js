@@ -184,11 +184,18 @@ class LocationService {
 
       console.log('📍 Significant location change detected, updating...')
 
+      const { category, city } = await this.getLocationCategory(latitude, longitude)
+      const { weather, temperature } = await this.getWeather(latitude, longitude)
+
       // Just send lat/lng to backend - let backend handle categorization
       const data = {
         user_id: userId,
         latitude: latitude,
         longitude: longitude,
+        location_category: category,
+        weather_category: weather,
+        temperature: temperature,
+        city: city,
         timestamp: new Date().toISOString()
       }
 
