@@ -162,6 +162,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         .execute()
     )
     all_songs = all_res.data or []
+    print(f"🔍 Found {len(all_songs)} total fallback songs for user")
 
     # 1a) Deduplicate by song_id
     seen = set()
@@ -170,6 +171,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         if s["song_id"] not in seen:
             seen.add(s["song_id"])
             unique_songs.append(s)
+    print(f"🔍 After deduplication: {len(unique_songs)} unique songs")
 
     # 2) Filter for time_of_day OR day_of_week match
     matched = [
@@ -179,6 +181,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
             or s["day_of_week_category"] == context["day_of_week_category"]
         )
     ]
+    print(f"🔍 Context matches: {len(matched)} songs")
 
     # 3) Take up to 30
     songs = matched[:30]
@@ -188,6 +191,8 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         print("⚠️ No context match—falling back to random selection.")
         random.shuffle(unique_songs)
         songs = unique_songs[:30]
+    
+    print(f"🔍 Final song selection: {len(songs)} songs")
 
     # 5) Build context string for naming
     context_string = (
@@ -197,36 +202,58 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         f"{context['location_category']}"
     )
 
-    # 6) Generate playlist name via OpenAI
-    prompt = (
-        f"Create a short, catchy playlist name for: {context_string}. "
-        "Note that 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, "
-        "5=Friday, 6=Saturday, and 0=Sunday. Just give me the playlist name."
-    )
-    completion = openai.ChatCompletion.create(
-        model="gpt-4",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.7
-    )
-    playlist_name = completion.choices[0].message["content"].strip()
+    # 6) Generate playlist name via OpenAI - FIXED API CALL
+    try:
+        import openai
+        prompt = (
+            f"Create a short, catchy playlist name for: {context_string}. "
+            "Note that 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, "
+            "5=Friday, 6=Saturday, and 0=Sunday. Just give me the playlist name."
+        )
+        
+        # Use new OpenAI API format
+        client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        completion = client.chat.completions.create(
+            model="gpt-4",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.7
+        )
+        playlist_name = completion.choices[0].message.content.strip()
+        print(f"🎵 Generated playlist name: {playlist_name}")
+        
+    except Exception as e:
+        print(f"❌ OpenAI API failed: {e}")
+        playlist_name = f"Playlist for {context['location_category']}"
 
     # 7) Insert into personalized_playlists
     playlist_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
-    supabase_client.from_("personalized_playlists").insert({
-        "playlist_id":         playlist_id,
-        "playlist_name":       playlist_name,
-        "user_id":             user_id,
-        "created_at":          now,
-        "last_updated":        now,
-        "context_snapshot":    context_string,
-        "location_category":   context["location_category"],
-        "weather_category":    context["weather_category"],
-        "time_of_day_category":context["time_of_day_category"],
-        "day_of_week_category":context["day_of_week_category"],
-    }).execute()
+    
+    try:
+        playlist_resp = supabase_client.from_("personalized_playlists").insert({
+            "playlist_id":         playlist_id,
+            "playlist_name":       playlist_name,
+            "user_id":             user_id,
+            "created_at":          now,
+            "last_updated":        now,
+            "context_snapshot":    context_string,
+            "location_category":   context["location_category"],
+            "weather_category":    context["weather_category"],
+            "time_of_day_category":context["time_of_day_category"],
+            "day_of_week_category":context["day_of_week_category"],
+        }).execute()
+        
+        if hasattr(playlist_resp, 'error') and playlist_resp.error:
+            print(f"❌ Playlist creation error: {playlist_resp.error}")
+            return None
+        else:
+            print(f"✅ Created playlist: {playlist_name}")
+            
+    except Exception as e:
+        print(f"❌ Exception creating playlist: {e}")
+        return None
 
-    # 7a) Ensure each track exists in songs (minimal upsert)
+    # 7a) Ensure each track exists in songs (minimal upsert) - WITH DEBUGGING
     to_upsert = [
         {
             "song_id":   s["song_id"],
@@ -237,11 +264,23 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         }
         for s in songs
     ]
-    supabase_client.from_("songs") \
-        .upsert(to_upsert, on_conflict=["song_id", "user_id"]) \
-        .execute()
+    
+    print(f"🔍 About to upsert {len(to_upsert)} songs into songs table")
+    
+    try:
+        songs_resp = supabase_client.from_("songs") \
+            .upsert(to_upsert, on_conflict=["song_id", "user_id"]) \
+            .execute()
+        
+        if hasattr(songs_resp, 'error') and songs_resp.error:
+            print(f"❌ Songs upsert error: {songs_resp.error}")
+        else:
+            print(f"✅ Songs upserted successfully: {len(songs_resp.data or [])} records")
+            
+    except Exception as e:
+        print(f"❌ Exception during songs upsert: {e}")
 
-    # 8) Insert the song entries
+    # 8) Insert the song entries - WITH DEBUGGING
     playlist_song_entries = [
         {
             "playlist_id":      playlist_id,
@@ -254,14 +293,38 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         for idx, s in enumerate(songs)
     ]
 
-    # DEBUG log
-    print(f"🔍 Inserting {len(playlist_song_entries)} rows into playlist_songs:")
-    for entry in playlist_song_entries:
-        print("   •", entry)
-
-    resp = supabase_client.from_("playlist_songs") \
-        .insert(playlist_song_entries) \
-        .execute()
+    print(f"🔍 About to insert {len(playlist_song_entries)} rows into playlist_songs")
+    print(f"🔍 Sample entry: {playlist_song_entries[0] if playlist_song_entries else 'None'}")
+    
+    try:
+        resp = supabase_client.from_("playlist_songs") \
+            .insert(playlist_song_entries) \
+            .execute()
+        
+        if hasattr(resp, 'error') and resp.error:
+            print(f"❌ Playlist songs insert error: {resp.error}")
+        else:
+            print(f"✅ Playlist songs inserted successfully: {len(resp.data or [])} records")
+            
+    except Exception as e:
+        print(f"❌ Exception during playlist songs insert: {e}")
+    
+    # Verification queries
+    try:
+        songs_count = supabase_client.from_("songs") \
+            .select("song_id", count="exact") \
+            .eq("user_id", user_id) \
+            .execute()
+        print(f"🔍 Total songs in songs table for user: {songs_count.count}")
+        
+        playlist_songs_count = supabase_client.from_("playlist_songs") \
+            .select("song_id", count="exact") \
+            .eq("playlist_id", playlist_id) \
+            .execute()
+        print(f"🔍 Total songs in playlist_songs for this playlist: {playlist_songs_count.count}")
+        
+    except Exception as e:
+        print(f"❌ Verification queries failed: {e}")
 
     return {
         "playlist_id":   playlist_id,

@@ -111,9 +111,6 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
 
 def track_user_behavior(user_id, spotify_refresh_token):
     """Main loop for polling and logging behavior while music is playing."""
-    global SPOTIFY_ACCESS_TOKEN
-    SPOTIFY_ACCESS_TOKEN = None
-    refresh_spotify_access_token(spotify_refresh_token)
 
     previous_song_id = None
     previous_song_name = None
