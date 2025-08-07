@@ -38,24 +38,43 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
     client_id = os.getenv("SPOTIFY_CLIENT_ID")
     client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
 
-    # Refresh access token
-    token_url = "https://accounts.spotify.com/api/token"
+    # Refresh access token - support both PKCE and client credentials
+token_url = "https://accounts.spotify.com/api/token"
+
+# Try PKCE flow first (for OAuth tokens from mobile app)
+data_pkce = {
+    "grant_type": "refresh_token",
+    "refresh_token": refresh_token,
+    "client_id": client_id,
+}
+
+token_response = requests.post(token_url, data=data_pkce)
+
+if token_response.status_code == 200:
+    access_token = token_response.json().get("access_token")
+    print("✅ Successfully refreshed Spotify token (PKCE flow).")
+else:
+    print(f"❌ PKCE refresh failed, trying with client_secret...")
+    
+    # Fall back to client credentials flow (for dev tokens)
     auth_header = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
     headers = {
         "Authorization": f"Basic {auth_header}",
         "Content-Type": "application/x-www-form-urlencoded"
     }
-    data = {
+    data_creds = {
         "grant_type": "refresh_token",
         "refresh_token": refresh_token
     }
-
-    token_response = requests.post(token_url, headers=headers, data=data)
-    if token_response.status_code != 200:
-        print(f"❌ Token refresh failed: {token_response.status_code} - {token_response.text}")
+    
+    token_response = requests.post(token_url, headers=headers, data=data_creds)
+    
+    if token_response.status_code == 200:
+        access_token = token_response.json().get("access_token")
+        print("✅ Successfully refreshed Spotify token (client credentials).")
+    else:
+        print(f"❌ Both refresh methods failed: {token_response.status_code} - {token_response.text}")
         return []
-
-    access_token = token_response.json().get("access_token")
 
     # Fetch recently played tracks, the last 50 songs a user has listened to becomes our safety net/default playlist potential
     url = "https://api.spotify.com/v1/me/player/recently-played?limit=50"

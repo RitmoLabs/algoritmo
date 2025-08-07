@@ -22,20 +22,41 @@ supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 def refresh_spotify_access_token(spotify_refresh_token):
     """Refresh the Spotify access token using the refresh token."""
     url = "https://accounts.spotify.com/api/token"
-    data = {
+    
+    # Try PKCE flow first (for OAuth tokens from mobile app)
+    data_pkce = {
         "grant_type": "refresh_token",
         "refresh_token": spotify_refresh_token,
         "client_id": SPOTIFY_CLIENT_ID,
-        "client_secret": SPOTIFY_CLIENT_SECRET
+        # No client_secret for PKCE tokens
     }
-    response = requests.post(url, data=data)
+    
+    response = requests.post(url, data=data_pkce)
+    
     if response.status_code == 200:
         access_token = response.json().get("access_token")
-        print("✅ Successfully refreshed Spotify token.")
-        return access_token  # Return the token instead of storing globally
+        print("✅ Successfully refreshed Spotify token (PKCE flow).")
+        return access_token
     else:
-        print(f"❌ Failed to refresh token: {response.text}")
-        return None
+        print(f"❌ PKCE refresh failed, trying with client_secret...")
+        
+        # Fall back to client credentials flow (for dev tokens)
+        data_creds = {
+            "grant_type": "refresh_token",
+            "refresh_token": spotify_refresh_token,
+            "client_id": SPOTIFY_CLIENT_ID,
+            "client_secret": SPOTIFY_CLIENT_SECRET
+        }
+        
+        response = requests.post(url, data=data_creds)
+        
+        if response.status_code == 200:
+            access_token = response.json().get("access_token")
+            print("✅ Successfully refreshed Spotify token (client credentials).")
+            return access_token
+        else:
+            print(f"❌ Both refresh methods failed: {response.text}")
+            return None
 
 
 def get_currently_playing(spotify_refresh_token):
