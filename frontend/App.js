@@ -1,4 +1,4 @@
-// App.js - Fixed with proper timezone detection
+// App.js - Fixed with better timezone detection
 import { LogBox } from 'react-native'
 LogBox.ignoreAllLogs()
 import 'react-native-url-polyfill/auto'
@@ -14,90 +14,85 @@ import BottomTabs from './navigation/BottomTabs'
 
 // Get the actual device timezone on app start
 const getDeviceTimezone = () => {
-  // expo-localization returns the actual timezone
-  const timezone = Localization.timezone
-  console.log("📍 Raw timezone from Localization:", timezone)
-  
-  // Fallback mapping for common timezone issues
-  // Sometimes expo-localization returns generic names
-  const timezoneMap = {
-    'America/New_York': 'America/New_York',
-    'EST': 'America/New_York',
-    'EDT': 'America/New_York',
-    'Eastern Standard Time': 'America/New_York',
-    'Eastern Daylight Time': 'America/New_York',
-    'CST': 'America/Chicago',
-    'CDT': 'America/Chicago',
-    'Central Standard Time': 'America/Chicago',
-    'Central Daylight Time': 'America/Chicago',
-    'MST': 'America/Denver',
-    'MDT': 'America/Denver',
-    'Mountain Standard Time': 'America/Denver',
-    'Mountain Daylight Time': 'America/Denver',
-    'PST': 'America/Los_Angeles',
-    'PDT': 'America/Los_Angeles',
-    'Pacific Standard Time': 'America/Los_Angeles',
-    'Pacific Daylight Time': 'America/Los_Angeles',
-  }
-  
-  // Return mapped timezone or original if not in map
-  const mappedTimezone = timezoneMap[timezone] || timezone
-  
-  // If still no valid timezone, try to detect from offset
-  if (!mappedTimezone || mappedTimezone === 'UTC') {
-    const offset = new Date().getTimezoneOffset()
-    console.log("📍 Timezone offset in minutes:", offset)
-    
-    // Map common US offsets to timezones (during standard time)
-    const offsetMap = {
-      300: 'America/New_York',    // -5 hours (EST)
-      240: 'America/New_York',    // -4 hours (EDT)
-      360: 'America/Chicago',     // -6 hours (CST)
-      300: 'America/Chicago',     // -5 hours (CDT)
-      420: 'America/Denver',      // -7 hours (MST)
-      360: 'America/Denver',      // -6 hours (MDT)
-      480: 'America/Los_Angeles', // -8 hours (PST)
-      420: 'America/Los_Angeles', // -7 hours (PDT)
+  try {
+    // First try to get from Localization.getCalendars()
+    const calendars = Localization.getCalendars()
+    if (calendars && calendars.length > 0 && calendars[0].timeZone) {
+      console.log("📍 Timezone from calendar:", calendars[0].timeZone)
+      return calendars[0].timeZone
     }
-    
-    const offsetTimezone = offsetMap[offset]
-    if (offsetTimezone) {
-      console.log("📍 Detected timezone from offset:", offsetTimezone)
-      return offsetTimezone
+  } catch (e) {
+    console.log("📍 Calendar timezone failed:", e)
+  }
+
+  // Try to get from Localization.timezone
+  const locTimezone = Localization.timezone
+  console.log("📍 Raw timezone from Localization:", locTimezone)
+  
+  if (locTimezone && locTimezone !== 'undefined') {
+    return locTimezone
+  }
+
+  // Fallback: detect from offset
+  const offset = new Date().getTimezoneOffset()
+  console.log("📍 Timezone offset in minutes:", offset)
+  
+  // Check if we're in DST (rough approximation for US)
+  const now = new Date()
+  const jan = new Date(now.getFullYear(), 0, 1)
+  const jul = new Date(now.getFullYear(), 6, 1)
+  const isDST = Math.max(jan.getTimezoneOffset(), jul.getTimezoneOffset()) !== now.getTimezoneOffset()
+  
+  // Map common US offsets to timezones
+  let detectedTimezone = 'America/New_York' // default
+  
+  if (isDST) {
+    // During DST
+    switch(offset) {
+      case 240: detectedTimezone = 'America/New_York'; break     // EDT = UTC-4
+      case 300: detectedTimezone = 'America/Chicago'; break      // CDT = UTC-5
+      case 360: detectedTimezone = 'America/Denver'; break       // MDT = UTC-6
+      case 420: detectedTimezone = 'America/Los_Angeles'; break  // PDT = UTC-7
+    }
+  } else {
+    // Standard time
+    switch(offset) {
+      case 300: detectedTimezone = 'America/New_York'; break     // EST = UTC-5
+      case 360: detectedTimezone = 'America/Chicago'; break      // CST = UTC-6
+      case 420: detectedTimezone = 'America/Denver'; break       // MST = UTC-7
+      case 480: detectedTimezone = 'America/Los_Angeles'; break  // PST = UTC-8
     }
   }
   
-  console.log("📍 Final timezone:", mappedTimezone)
-  return mappedTimezone || 'America/New_York' // Default to NYC if all else fails
+  console.log(`📍 Detected timezone from offset (${offset} minutes, DST: ${isDST}):`, detectedTimezone)
+  return detectedTimezone
 }
 
 export default function App() {
   const [user, setUser] = useState(null)
-  const [deviceTimezone] = useState(getDeviceTimezone()) // Get timezone once on app start
+  const [deviceTimezone] = useState(getDeviceTimezone())
 
   useEffect(() => {
     console.log("🚀 App mounted")
     console.log("🌍 Device timezone detected:", deviceTimezone)
 
-    // 1) Subscribe to login/logout
+    // Subscribe to auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      console.log(`📲 onAuthStateChange event: ${event}`)
-      console.log("📦 session (on change):", session ? 'Present' : 'None')
-
+      console.log(`📲 Auth event: ${event}`)
+      
       const u = session?.user
       if (u) {
-        console.log("✅ User exists from event:", u.id)
+        console.log("✅ User authenticated:", u.id)
         
-        // CRITICAL: Use the detected device timezone, not Localization.timezone
-        console.log("🕐 Setting timezone to:", deviceTimezone)
+        // Update timezone in database
+        console.log("🕐 Updating timezone to:", deviceTimezone)
         
-        // Persist their actual timezone
         const { data, error } = await supabase
           .from('users')
           .upsert(
             { 
               id: u.id, 
-              timezone: deviceTimezone // Use pre-detected timezone
+              timezone: deviceTimezone
             },
             { onConflict: 'id' }
           )
@@ -105,7 +100,7 @@ export default function App() {
         if (error) {
           console.error("❌ Failed to update timezone:", error)
         } else {
-          console.log("✅ Timezone upserted successfully:", deviceTimezone)
+          console.log("✅ Timezone saved successfully")
           
           // Verify it was saved
           const { data: verifyData } = await supabase
@@ -114,34 +109,30 @@ export default function App() {
             .eq('id', u.id)
             .single()
           
-          console.log("🔍 Verification - Timezone in DB:", verifyData?.timezone)
+          console.log("🔍 Verified timezone in DB:", verifyData?.timezone)
         }
 
-        // Start location tracking
+        // Start services
         LocationService.startTracking(u.id)
-
-        // Setup push notifications
         NotificationService.setupNotifications(u.id)
-
+        
         setUser(u)
       } else {
-        console.log("❌ No user from onAuthStateChange")
-        // Stop location tracking when user logs out
+        console.log("❌ User logged out")
         LocationService.stopTracking()
         setUser(null)
       }
     })
 
-    // 2) On mount, check if we already have a session
+    // Check for existing session
     supabase.auth.getSession()
       .then(async ({ data: { session } }) => {
-        console.log("🔍 Session on mount:", session ? 'Present' : 'None')
         if (session?.user) {
-          console.log("🎯 Setting user from mount")
+          console.log("🎯 Existing session found")
           setUser(session.user)
           
-          // Also update timezone on mount for existing users
-          const { error } = await supabase
+          // Update timezone for existing session
+          await supabase
             .from('users')
             .upsert(
               { 
@@ -151,26 +142,26 @@ export default function App() {
               { onConflict: 'id' }
             )
           
-          if (!error) {
-            console.log("✅ Timezone updated on mount:", deviceTimezone)
-          }
+          console.log("✅ Timezone updated for existing session")
+          
+          // Start services for existing session
+          LocationService.startTracking(session.user.id)
+          NotificationService.setupNotifications(session.user.id)
         }
       })
       .catch(err => console.warn("⚠️ getSession() failed:", err.message))
 
     return () => subscription.unsubscribe()
-  }, [deviceTimezone]) // Add deviceTimezone as dependency
+  }, [deviceTimezone])
 
   return (
     <NavigationContainer>
       {user ? (
         <>
-          {console.log("🟢 Logged in user:", user.id)}
           <BottomTabs />
         </>
       ) : (
         <>
-          {console.log("🔴 No user, showing AuthScreen")}
           <AuthScreen onSignIn={setUser} />
         </>
       )}
