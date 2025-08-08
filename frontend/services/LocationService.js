@@ -178,14 +178,15 @@ class LocationService {
       
       const location = await this.getCurrentLocation()
       if (!location) return
-
+  
       const { latitude, longitude } = location.coords
-
+  
       if (latitude === 0 && longitude === 0) {
         console.log('📍 No valid location, skipping.')
         return
       }
-
+  
+      // Check if moved significantly
       if (this.lastKnownLocation) {
         const distance = this.haversine(
           this.lastKnownLocation.latitude,
@@ -199,28 +200,61 @@ class LocationService {
           return
         }
       }
-
+  
       console.log('📍 Significant location change detected, updating...')
-
+  
+      // Get location and weather
       const { category, city } = await this.getLocationCategory(latitude, longitude)
       const { weather, temperature } = await this.getWeather(latitude, longitude)
-
-      // Just send lat/lng to backend - let backend handle categorization
+  
+      // GET LOCAL TIME INFO RIGHT HERE, RIGHT NOW
+      const now = new Date()
+      const hour = now.getHours() // This is LOCAL hour on the device
+      const dayOfWeek = now.getDay() // 0=Sunday, 6=Saturday
+      
+      // Determine time of day category
+      const timeOfDayCategory = 
+        (hour >= 4 && hour < 11) ? 'morning' :
+        (hour >= 11 && hour < 18) ? 'afternoon' : 'night'
+      
+      // Determine day of week name
+      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+      const dayOfWeekName = dayNames[dayOfWeek]
+      
+      // CATEGORIZE WEATHER RIGHT HERE
+      let weatherCategory = 'nice' // default
+      if (temperature < 10) {
+        weatherCategory = 'cold'
+      } else if (['Rain', 'Light rain', 'Drizzle', 'Thunderstorm', 'Heavy rain', 
+                  'Showers', 'Fog', 'Mist', 'Haze', 'Overcast'].some(w => weather.includes(w))) {
+        weatherCategory = 'gloomy'
+      } else if (['Sunny', 'Clear', 'Partly cloudy', 'Cloudy'].includes(weather) && temperature >= 10) {
+        weatherCategory = 'nice'
+      }
+  
+      // Prepare COMPLETE data - no trigger needed!
       const data = {
         user_id: userId,
         latitude: latitude,
         longitude: longitude,
         location_category: category,
         weather: weather,
+        weather_category: weatherCategory,  // SET IT HERE
         temperature: temperature,
         city: city,
+        time_of_day: hour,  // SET IT HERE
+        time_of_day_category: timeOfDayCategory,  // SET IT HERE
+        day_of_week: dayOfWeekName,  // SET IT HERE
+        day_of_week_category: dayOfWeek,  // SET IT HERE (0-6)
         timestamp: new Date().toISOString()
       }
-
+  
+      console.log('📤 Sending COMPLETE location data:', data)
+  
       const { error } = await supabase
         .from('user_locations')
         .insert(data)
-
+  
       if (error) {
         console.error('❌ Failed to update user location:', error)
       } else {
@@ -228,9 +262,9 @@ class LocationService {
         this.lastKnownLocation = { latitude, longitude }
         
         // Trigger backend playlist generation
-        this.triggerPlaylistGeneration(userId)
+        await this.triggerPlaylistGeneration(userId)
       }
-
+  
     } catch (error) {
       console.error('❌ Location service error:', error)
     }

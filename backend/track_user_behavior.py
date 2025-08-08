@@ -116,7 +116,8 @@ def get_currently_playing(spotify_refresh_token):
 
 
 def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
-    """Insert a new song into Supabase if it doesn't already exist."""
+    """Insert a new song into Supabase if it doesn't already exist.
+    Also fetches and adds context from user_locations (replacing trigger functionality)."""
     print(f"🔍 Checking if {song_name} exists at {stored_timestamp}...")
     
     existing_entry = supabase_client.table("spotify_listening_history") \
@@ -130,6 +131,28 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
         print(f"⏭️ Skipping {song_name}, already exists.")
         return
     
+    # NEW: Get the most recent location context for this user (replacing trigger logic)
+    location_context = supabase_client.table("user_locations") \
+        .select("location_category, weather_category, time_of_day_category, day_of_week_category") \
+        .eq("user_id", user_id) \
+        .lte("timestamp", stored_timestamp) \
+        .order("timestamp", {"ascending": False}) \
+        .limit(1) \
+        .execute()
+    
+    # Prepare context data
+    context_data = {}
+    if location_context.data:
+        context_data = {
+            "location_category": location_context.data[0].get("location_category"),
+            "weather_category": location_context.data[0].get("weather_category"),
+            "time_of_day_category": location_context.data[0].get("time_of_day_category"),
+            "day_of_week_category": location_context.data[0].get("day_of_week_category")
+        }
+        print(f"📍 Found context: {context_data}")
+    else:
+        print(f"⚠️ No context found for {user_id}")
+    
     print(f"🆕 Inserting {song_name} into listening history.")
     
     try:
@@ -142,7 +165,8 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
             "skipped": None,
             "replayed": None,
             "duration_listened": None,
-            "played": None
+            "played": None,
+            **context_data  # Add context fields from user_locations
         }).execute()
         
         if response.data:
@@ -154,7 +178,8 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
 
 
 def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened, replay_detected=False):
-    """Finalize and update the previous song's session before switching to a new one."""
+    """Finalize and update the previous song's session before switching to a new one.
+    Also inserts into songs table if played (replacing trigger functionality)."""
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
     replayed = replay_detected or (total_listened > duration_ms)
@@ -175,6 +200,33 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
         
         if response.data:
             print(f"✅ Finalized {song_name}")
+            
+            # NEW: If played, insert into songs table (replacing trigger logic)
+            if played:
+                print(f"🎵 Song was played, inserting into songs table")
+                try:
+                    # Get the artist from the response data
+                    artist_name = response.data[0].get("artist", "Unknown") if response.data else "Unknown"
+                    
+                    songs_response = supabase_client.table("songs").upsert({
+                        "song_id": song_id,
+                        "user_id": user_id,
+                        "song_name": song_name,
+                        "artist": artist_name,
+                        # Initialize all weight fields to 0
+                        "m_weight": 0.0, "t_weight": 0.0, "w_weight": 0.0, "r_weight": 0.0,
+                        "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0,
+                        "nice_weight": 0.0, "gloomy_weight": 0.0, "cold_weight": 0.0,
+                        "home_weight": 0.0, "gym_weight": 0.0, "commute_weight": 0.0,
+                        "morning_weight": 0.0, "afternoon_weight": 0.0, "night_weight": 0.0,
+                        "work_weight": 0.0, "school_weight": 0.0, "library_weight": 0.0,
+                        "other_weight": 0.0
+                    }, on_conflict="song_id,user_id").execute()
+                    
+                    if songs_response.data:
+                        print(f"✅ Added {song_name} to songs table")
+                except Exception as e:
+                    print(f"❌ Exception adding to songs table: {e}")
         else:
             print(f"❌ Failed to finalize {song_name}")
     except Exception as e:
