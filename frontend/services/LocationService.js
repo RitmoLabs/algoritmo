@@ -3,17 +3,6 @@ import * as Location from 'expo-location'
 import { supabase } from '../supabase.js'
 import Constants from 'expo-constants'
 
-// Get API keys from your environment
-const extras = 
-  Constants.expoConfig?.extra ||
-  Constants.manifest?.extra || {}
-
-  const GOOGLE_PLACES_API_KEY = extras.GOOGLE_PLACES_API_KEY // Matches your app.config.js
-  const WEATHER_API_KEY = extras.WEATHER_API_KEY
-  
-  console.log('🔑 Google Places API Key:', GOOGLE_PLACES_API_KEY ? 'Present' : 'MISSING')
-  console.log('🔑 Weather API Key:', WEATHER_API_KEY ? 'Present' : 'MISSING')
-
 class LocationService {
   static lastKnownLocation = null
   static isTracking = false
@@ -70,11 +59,22 @@ class LocationService {
 
   static async getLocationCategory(lat, lon) {
     try {
+      // Get API key when needed
+      const extras = Constants.expoConfig?.extra || Constants.manifest?.extra || {}
+      const GOOGLE_PLACES_API_KEY = extras.GOOGLE_PLACES_API_KEY
+      
+      console.log('🔑 Google Places API Key:', GOOGLE_PLACES_API_KEY ? 'Present' : 'MISSING')
+      
+      if (!GOOGLE_PLACES_API_KEY) {
+        console.error('❌ Google Places API Key is missing!')
+        return { category: "Other", city: "Unknown" }
+      }
+      
       const url = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${lat},${lon}&radius=50&key=${GOOGLE_PLACES_API_KEY}`
       const response = await fetch(url)
       const data = await response.json()
       
-      console.log('🏢 Places response:', JSON.stringify(data, null, 2))
+      console.log('🏢 Places response status:', data.status)
 
       let closest = Infinity
       let bestTypes = []
@@ -85,7 +85,7 @@ class LocationService {
         const plon = result.geometry.location.lng
         const distance = this.haversine(lat, lon, plat, plon)
         
-        console.log(`   • ${result.name} | ${types} | ${distance.toFixed(3)}km`)
+        console.log(`   • ${result.name} | ${types.join(', ')} | ${distance.toFixed(3)}km`)
         
         if (distance <= 0.05 && distance < closest) {
           closest = distance
@@ -112,7 +112,7 @@ class LocationService {
       }
 
       const city = data.results?.[0]?.vicinity || "Unknown"
-      console.log(`🏢 Base categorized as ${category} in ${city}`)
+      console.log(`🏢 Categorized as ${category} in ${city}`)
       
       return { category, city }
     } catch (error) {
@@ -123,10 +123,21 @@ class LocationService {
 
   static async getWeather(lat, lon) {
     try {
+      // Get API key when needed
+      const extras = Constants.expoConfig?.extra || Constants.manifest?.extra || {}
+      const WEATHER_API_KEY = extras.WEATHER_API_KEY
+      
+      console.log('🔑 Weather API Key:', WEATHER_API_KEY ? 'Present' : 'MISSING')
+      
+      if (!WEATHER_API_KEY) {
+        console.error('❌ Weather API Key is missing!')
+        return { weather: "Unknown", temperature: 20 }
+      }
+      
       // USE HTTPS, not HTTP!
       const url = `https://api.weatherapi.com/v1/current.json?key=${WEATHER_API_KEY}&q=${lat},${lon}`
       
-      console.log('🌤️ Fetching weather from:', url.substring(0, 50) + '...')
+      console.log('🌤️ Fetching weather...')
       
       const response = await fetch(url)
       const data = await response.json()
@@ -207,12 +218,14 @@ class LocationService {
       const { category, city } = await this.getLocationCategory(latitude, longitude)
       const { weather, temperature } = await this.getWeather(latitude, longitude)
   
-      // GET LOCAL TIME INFO RIGHT HERE, RIGHT NOW
+      // GET LOCAL TIME INFO - This is LOCAL to the device!
       const now = new Date()
       const hour = now.getHours() // This is LOCAL hour on the device
-      const dayOfWeek = now.getDay() // 0=Sunday, 6=Saturday
+      const dayOfWeek = now.getDay() // 0=Sunday, 6=Saturday - LOCAL day
       
-      // Determine time of day category
+      console.log(`⏰ Local time: ${hour}:00, Day: ${dayOfWeek}`)
+      
+      // Determine time of day category based on LOCAL hour
       const timeOfDayCategory = 
         (hour >= 4 && hour < 11) ? 'morning' :
         (hour >= 11 && hour < 18) ? 'afternoon' : 'night'
@@ -221,35 +234,56 @@ class LocationService {
       const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
       const dayOfWeekName = dayNames[dayOfWeek]
       
-      // CATEGORIZE WEATHER RIGHT HERE
-      let weatherCategory = 'nice' // default
+      // WEATHER CATEGORIZATION - Mist should be gloomy!
+      let weatherCategory
+      
+      // Check temperature first
       if (temperature < 10) {
         weatherCategory = 'cold'
-      } else if (['Rain', 'Light rain', 'Drizzle', 'Thunderstorm', 'Heavy rain', 
-                  'Showers', 'Fog', 'Mist', 'Haze', 'Overcast'].some(w => weather.includes(w))) {
-        weatherCategory = 'gloomy'
-      } else if (['Sunny', 'Clear', 'Partly cloudy', 'Cloudy'].includes(weather) && temperature >= 10) {
+      } 
+      // Check for gloomy conditions (make this check case-insensitive)
+      else if (weather && weather.toLowerCase) {
+        const weatherLower = weather.toLowerCase()
+        const gloomyConditions = ['rain', 'drizzle', 'thunderstorm', 'thunder', 'storm',
+                                  'showers', 'fog', 'mist', 'haze', 'overcast']
+        
+        if (gloomyConditions.some(condition => weatherLower.includes(condition))) {
+          weatherCategory = 'gloomy'
+        }
+        // Only mark as nice if it's actually nice weather
+        else if (['sunny', 'clear', 'partly cloudy', 'cloudy'].some(condition => weatherLower.includes(condition))) {
+          weatherCategory = 'nice'
+        }
+        // Default to gloomy for unknown weather
+        else {
+          weatherCategory = 'gloomy'
+        }
+      }
+      // If weather was null/undefined, default to nice
+      else {
         weatherCategory = 'nice'
       }
+      
+      console.log(`🌤️ Weather: ${weather}, Temp: ${temperature}°C, Category: ${weatherCategory}`)
   
-      // Prepare COMPLETE data - no trigger needed!
+      // Prepare COMPLETE data - timestamp stays UTC, categories based on LOCAL time
       const data = {
         user_id: userId,
         latitude: latitude,
         longitude: longitude,
         location_category: category,
-        weather: weather,
-        weather_category: weatherCategory,  // SET IT HERE
+        weather: weather,  // Raw weather text
+        weather_category: weatherCategory,  // Properly categorized
         temperature: temperature,
         city: city,
-        time_of_day: hour,  // SET IT HERE
-        time_of_day_category: timeOfDayCategory,  // SET IT HERE
-        day_of_week: dayOfWeekName,  // SET IT HERE
-        day_of_week_category: dayOfWeek,  // SET IT HERE (0-6)
-        timestamp: new Date().toISOString()
+        time_of_day: hour,  // LOCAL hour
+        time_of_day_category: timeOfDayCategory,  // Based on LOCAL hour
+        day_of_week: dayOfWeekName,  // LOCAL day name
+        day_of_week_category: dayOfWeek,  // LOCAL day number (0-6)
+        timestamp: new Date().toISOString()  // ALWAYS UTC
       }
   
-      console.log('📤 Sending COMPLETE location data:', data)
+      console.log('📤 Sending location data:', data)
   
       const { error } = await supabase
         .from('user_locations')
