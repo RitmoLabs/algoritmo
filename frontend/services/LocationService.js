@@ -8,8 +8,11 @@ const extras =
   Constants.expoConfig?.extra ||
   Constants.manifest?.extra || {}
 
-const GOOGLE_PLACES_API_KEY = extras.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_PLACES_API_KEY
-const WEATHER_API_KEY = extras.WEATHER_API_KEY || process.env.WEATHER_API_KEY
+  const GOOGLE_PLACES_API_KEY = extras.GOOGLE_PLACES_API_KEY // Matches your app.config.js
+  const WEATHER_API_KEY = extras.WEATHER_API_KEY
+  
+  console.log('🔑 Google Places API Key:', GOOGLE_PLACES_API_KEY ? 'Present' : 'MISSING')
+  console.log('🔑 Weather API Key:', WEATHER_API_KEY ? 'Present' : 'MISSING')
 
 class LocationService {
   static lastKnownLocation = null
@@ -118,34 +121,14 @@ class LocationService {
     }
   }
 
-static async getWeather(lat, lon) {
+  static async getWeather(lat, lon) {
     try {
-      // Use HTTPS and add timeout
+      // USE HTTPS, not HTTP!
       const url = `https://api.weatherapi.com/v1/current.json?key=${WEATHER_API_KEY}&q=${lat},${lon}`
       
-      console.log('🌤️ Fetching weather...')
+      console.log('🌤️ Fetching weather from:', url.substring(0, 50) + '...')
       
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Accept': 'application/json',
-        },
-        // Add timeout for mobile
-        timeout: 10000
-      }).catch(error => {
-        console.error('🌤️ Weather fetch error:', error)
-        // Return default if network fails
-        return null
-      })
-      
-      if (!response) {
-        console.log('🌤️ No weather response, using defaults')
-        return { 
-          weather: "Unknown", 
-          temperature: 20  // Default temp so trigger can categorize
-        }
-      }
-      
+      const response = await fetch(url)
       const data = await response.json()
       
       if (data.current) {
@@ -166,10 +149,9 @@ static async getWeather(lat, lon) {
       }
     } catch (error) {
       console.error('❌ Weather API error:', error)
-      // Return with default temperature so trigger can still categorize
       return { 
         weather: "Unknown", 
-        temperature: 20  // Default temp that will be categorized as "nice"
+        temperature: 20
       }
     }
   }

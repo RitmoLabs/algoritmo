@@ -144,12 +144,9 @@ def handle_location_update():
         # Update the record with categorized data
         update_result = supabase.table("user_locations").update({
             'location_category': location_category,
-            'weather_category': weather_data['weather'],  # Already categorized
             'city': weather_data['city'],
             'weather': weather_data['weather'],
-            'temperature': weather_data['temperature'],
-            'time_of_day_category': time_of_day_category,
-            'day_of_week_category': day_of_week_category
+            'temperature': weather_data['temperature']
         }).eq('id', location['id']).execute()
         
         print(f"✅ Updated location record with categories")
