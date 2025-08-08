@@ -1,4 +1,5 @@
-// App.js - Fixed with better timezone detection
+// App.js - Fixed to ensure timezone is committed before location tracking
+
 import { LogBox } from 'react-native'
 LogBox.ignoreAllLogs()
 import 'react-native-url-polyfill/auto'
@@ -12,69 +13,77 @@ import NotificationService from './services/NotificationService'
 import AuthScreen from './screens/AuthScreen'
 import BottomTabs from './navigation/BottomTabs'
 
-// Get the actual device timezone on app start
-const getDeviceTimezone = () => {
-  try {
-    // First try to get from Localization.getCalendars()
-    const calendars = Localization.getCalendars()
-    if (calendars && calendars.length > 0 && calendars[0].timeZone) {
-      console.log("📍 Timezone from calendar:", calendars[0].timeZone)
-      return calendars[0].timeZone
-    }
-  } catch (e) {
-    console.log("📍 Calendar timezone failed:", e)
-  }
-
-  // Try to get from Localization.timezone
-  const locTimezone = Localization.timezone
-  console.log("📍 Raw timezone from Localization:", locTimezone)
+const ensureTimezoneIsSaved = async (userId, timezone) => {
+  console.log(`🕐 Ensuring timezone ${timezone} is saved for user ${userId}`)
   
-  if (locTimezone && locTimezone !== 'undefined') {
-    return locTimezone
-  }
-
-  // Fallback: detect from offset
-  const offset = new Date().getTimezoneOffset()
-  console.log("📍 Timezone offset in minutes:", offset)
+  // First, save the timezone
+  const { error: updateError } = await supabase
+    .from('users')
+    .upsert(
+      { 
+        id: userId, 
+        timezone: timezone
+      },
+      { onConflict: 'id' }
+    )
   
-  // Check if we're in DST (rough approximation for US)
-  const now = new Date()
-  const jan = new Date(now.getFullYear(), 0, 1)
-  const jul = new Date(now.getFullYear(), 6, 1)
-  const isDST = Math.max(jan.getTimezoneOffset(), jul.getTimezoneOffset()) !== now.getTimezoneOffset()
-  
-  // Map common US offsets to timezones
-  let detectedTimezone = 'America/New_York' // default
-  
-  if (isDST) {
-    // During DST
-    switch(offset) {
-      case 240: detectedTimezone = 'America/New_York'; break     // EDT = UTC-4
-      case 300: detectedTimezone = 'America/Chicago'; break      // CDT = UTC-5
-      case 360: detectedTimezone = 'America/Denver'; break       // MDT = UTC-6
-      case 420: detectedTimezone = 'America/Los_Angeles'; break  // PDT = UTC-7
-    }
-  } else {
-    // Standard time
-    switch(offset) {
-      case 300: detectedTimezone = 'America/New_York'; break     // EST = UTC-5
-      case 360: detectedTimezone = 'America/Chicago'; break      // CST = UTC-6
-      case 420: detectedTimezone = 'America/Denver'; break       // MST = UTC-7
-      case 480: detectedTimezone = 'America/Los_Angeles'; break  // PST = UTC-8
-    }
+  if (updateError) {
+    console.error("❌ Failed to save timezone:", updateError)
+    return false
   }
   
-  console.log(`📍 Detected timezone from offset (${offset} minutes, DST: ${isDST}):`, detectedTimezone)
-  return detectedTimezone
+  // Now VERIFY it was actually saved
+  const { data: verifyData, error: verifyError } = await supabase
+    .from('users')
+    .select('timezone')
+    .eq('id', userId)
+    .single()
+  
+  if (verifyError || !verifyData) {
+    console.error("❌ Failed to verify timezone:", verifyError)
+    return false
+  }
+  
+  console.log("✅ Timezone verified in database:", verifyData.timezone)
+  
+  // If it's still UTC or wrong, try again
+  if (!verifyData.timezone || verifyData.timezone === 'UTC') {
+    console.warn("⚠️ Timezone is still UTC, trying again...")
+    
+    const { error: retryError } = await supabase
+      .from('users')
+      .update({ timezone: timezone })
+      .eq('id', userId)
+    
+    if (!retryError) {
+      // Wait a bit for database to process
+      await new Promise(resolve => setTimeout(resolve, 500))
+      
+      // Verify again
+      const { data: retryVerify } = await supabase
+        .from('users')
+        .select('timezone')
+        .eq('id', userId)
+        .single()
+      
+      console.log("🔄 Retry verification:", retryVerify?.timezone)
+      return retryVerify?.timezone === timezone
+    }
+  }
+  
+  return verifyData.timezone === timezone
 }
 
 export default function App() {
   const [user, setUser] = useState(null)
-  const [deviceTimezone] = useState(getDeviceTimezone())
 
   useEffect(() => {
     console.log("🚀 App mounted")
-    console.log("🌍 Device timezone detected:", deviceTimezone)
+    
+    // Get device timezone
+    const calendars = Localization.getCalendars()
+    const deviceTimezone = calendars?.[0]?.timeZone || Localization.timezone || 'America/New_York'
+    console.log("🌍 Device timezone:", deviceTimezone)
 
     // Subscribe to auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
@@ -84,37 +93,22 @@ export default function App() {
       if (u) {
         console.log("✅ User authenticated:", u.id)
         
-        // Update timezone in database
-        console.log("🕐 Updating timezone to:", deviceTimezone)
+        // CRITICAL: Ensure timezone is saved and verified BEFORE starting location
+        const timezoneSaved = await ensureTimezoneIsSaved(u.id, deviceTimezone)
         
-        const { data, error } = await supabase
-          .from('users')
-          .upsert(
-            { 
-              id: u.id, 
-              timezone: deviceTimezone
-            },
-            { onConflict: 'id' }
-          )
-        
-        if (error) {
-          console.error("❌ Failed to update timezone:", error)
+        if (timezoneSaved) {
+          console.log("✅ Timezone confirmed, starting services...")
+          
+          // Add a small delay to ensure database has fully processed
+          await new Promise(resolve => setTimeout(resolve, 1000))
+          
+          // NOW start location tracking
+          LocationService.startTracking(u.id)
+          NotificationService.setupNotifications(u.id)
         } else {
-          console.log("✅ Timezone saved successfully")
-          
-          // Verify it was saved
-          const { data: verifyData } = await supabase
-            .from('users')
-            .select('timezone')
-            .eq('id', u.id)
-            .single()
-          
-          console.log("🔍 Verified timezone in DB:", verifyData?.timezone)
+          console.error("❌ Failed to save timezone, starting services anyway...")
+          LocationService.startTracking(u.id)
         }
-
-        // Start services
-        LocationService.startTracking(u.id)
-        NotificationService.setupNotifications(u.id)
         
         setUser(u)
       } else {
@@ -129,22 +123,15 @@ export default function App() {
       .then(async ({ data: { session } }) => {
         if (session?.user) {
           console.log("🎯 Existing session found")
+          
+          // Ensure timezone for existing session
+          const timezoneSaved = await ensureTimezoneIsSaved(session.user.id, deviceTimezone)
+          
+          if (timezoneSaved) {
+            await new Promise(resolve => setTimeout(resolve, 1000))
+          }
+          
           setUser(session.user)
-          
-          // Update timezone for existing session
-          await supabase
-            .from('users')
-            .upsert(
-              { 
-                id: session.user.id, 
-                timezone: deviceTimezone
-              },
-              { onConflict: 'id' }
-            )
-          
-          console.log("✅ Timezone updated for existing session")
-          
-          // Start services for existing session
           LocationService.startTracking(session.user.id)
           NotificationService.setupNotifications(session.user.id)
         }
@@ -152,19 +139,11 @@ export default function App() {
       .catch(err => console.warn("⚠️ getSession() failed:", err.message))
 
     return () => subscription.unsubscribe()
-  }, [deviceTimezone])
+  }, [])
 
   return (
     <NavigationContainer>
-      {user ? (
-        <>
-          <BottomTabs />
-        </>
-      ) : (
-        <>
-          <AuthScreen onSignIn={setUser} />
-        </>
-      )}
+      {user ? <BottomTabs /> : <AuthScreen onSignIn={setUser} />}
     </NavigationContainer>
   )
 }
