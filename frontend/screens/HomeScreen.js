@@ -1,25 +1,318 @@
-// /screens/HomeScreen.js
-import React from 'react'
-import { View, Text, Button, StyleSheet } from 'react-native'
+// screens/HomeScreen.js
+import React, { useEffect, useState } from 'react'
+import { View, Text, ScrollView, StyleSheet, Pressable } from 'react-native'
+import { LinearGradient } from 'expo-linear-gradient'
 import { supabase } from '../supabase'
 
-export default function HomeScreen({ user }) {
-  const signOut = async () => {
-    await supabase.auth.signOut()
+export default function HomeScreen() {
+  const [user, setUser] = useState(null)
+  const [greeting, setGreeting] = useState('Good day')
+  const [playlists, setPlaylists] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    fetchUserAndContext()
+    
+    // Set up real-time listener for new playlists
+    const subscription = supabase
+      .channel('playlist_updates')
+      .on('postgres_changes', 
+        { 
+          event: 'INSERT', 
+          schema: 'public', 
+          table: 'personalized_playlists' 
+        }, 
+        (payload) => {
+          console.log('🎵 New playlist created:', payload.new)
+          // Refresh playlists when new one is created
+          fetchUserAndContext()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      subscription.unsubscribe()
+    }
+  }, [])
+
+  const fetchUserAndContext = async () => {
+    try {
+      // Get current user
+      const { data: { user: currentUser } } = await supabase.auth.getUser()
+      if (!currentUser) return
+
+      setUser(currentUser)
+
+      // Get user's timezone from users table
+      const { data: userData, error: userError } = await supabase
+        .from('users')
+        .select('timezone')
+        .eq('id', currentUser.id)
+        .single()
+
+      const userTimezone = userData?.timezone || 'UTC'
+
+      // Get user's latest context from user_locations
+      const { data: locationData, error: locationError } = await supabase
+        .from('user_locations')
+        .select('time_of_day_category, weather_category, location_category')
+        .eq('user_id', currentUser.id)
+        .order('timestamp', { ascending: false })
+        .limit(1)
+
+      if (locationError) {
+        console.warn('Failed to fetch location context:', locationError.message)
+      }
+
+      // Set greeting based on time of day IN USER'S TIMEZONE
+      const timeOfDay = locationData?.[0]?.time_of_day_category
+      setGreeting(getGreeting(timeOfDay, userTimezone))
+
+      // Fetch personalized playlists for current context
+      await fetchPersonalizedPlaylists(currentUser.id, locationData?.[0])
+
+    } catch (error) {
+      console.error('Error fetching user context:', error)
+    } finally {
+      setLoading(false)
+    }
   }
 
-  const displayName = 
-    user.user_metadata?.full_name || user.email
+  const getGreeting = (timeOfDay, userTimezone) => {
+    if (!timeOfDay) {
+      // Get current hour in user's timezone
+      const now = new Date()
+      const userTime = new Date(now.toLocaleString("en-US", {timeZone: userTimezone || 'UTC'}))
+      const hour = userTime.getHours()
+      
+      if (hour < 12) return 'Good morning'
+      if (hour < 17) return 'Good afternoon'
+      return 'Good evening'
+    }
+
+    // Use your time_of_day_category logic
+    switch (timeOfDay) {
+      case 'morning':
+        return 'Good morning'
+      case 'afternoon':
+        return 'Good afternoon'
+      case 'evening':
+      case 'night':
+        return 'Good evening'
+      default:
+        return 'Good day'
+    }
+  }
+
+  const fetchPersonalizedPlaylists = async (userId, context) => {
+    try {
+      let query = supabase
+        .from('personalized_playlists')
+        .select('*')
+        .eq('user_id', userId)
+        .order('score', { ascending: false })
+        .limit(5)
+
+      // Filter by current context if available
+      if (context) {
+        if (context.location_category) {
+          query = query.eq('location_category', context.location_category)
+        }
+        if (context.weather_category) {
+          query = query.eq('weather_category', context.weather_category)
+        }
+        if (context.time_of_day_category) {
+          query = query.eq('time_of_day_category', context.time_of_day_category)
+        }
+      }
+
+      const { data, error } = await query
+
+      if (error) {
+        console.warn('Failed to fetch playlists:', error.message)
+      } else {
+        setPlaylists(data || [])
+      }
+    } catch (error) {
+      console.error('Error fetching playlists:', error)
+    }
+  }
+
+  const handlePlaylistClick = async (playlist) => {
+    try {
+      // Update playlist interaction stats
+      const now = new Date().toISOString()
+      
+      const { error } = await supabase
+        .from('personalized_playlists')
+        .update({
+          was_clicked: true,
+          last_clicked_at: now,
+          times_clicked: (playlist.times_clicked || 0) + 1
+        })
+        .eq('playlist_id', playlist.playlist_id)
+
+      if (error) {
+        console.error('❌ Failed to update playlist stats:', error)
+      } else {
+        console.log('✅ Playlist click tracked')
+      }
+
+      // TODO: Navigate to playlist detail screen or start playing
+      console.log('▶️ Playing playlist:', playlist.playlist_name)
+      
+    } catch (error) {
+      console.error('❌ Error handling playlist click:', error)
+    }
+  }
+
+  const displayName = user?.user_metadata?.full_name || 'there'
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Welcome back, {displayName}</Text>
-      <Button title="Sign Out" onPress={signOut} />
-    </View>
+    <LinearGradient colors={['#040306', '#131624']} style={styles.container}>
+      <ScrollView style={styles.scrollView}>
+        <Text style={styles.greeting}>
+          {greeting}, {displayName}
+        </Text>
+
+        {loading ? (
+          <View style={styles.setupContainer}>
+            <Text style={styles.setupTitle}>Setting up your vibe...</Text>
+            <Text style={styles.setupSubtitle}>
+              We're learning your music taste and context to create the perfect playlists for you.
+            </Text>
+            <View style={styles.setupSteps}>
+              <Text style={styles.setupStep}>📍 Getting your location</Text>
+              <Text style={styles.setupStep}>🎵 Analyzing your music taste</Text>
+              <Text style={styles.setupStep}>✨ Creating your first playlist</Text>
+            </View>
+          </View>
+        ) : playlists.length > 0 ? (
+          <>
+            <Text style={styles.sectionTitle}>Recommended for you</Text>
+            
+            {playlists.map((playlist) => (
+              <Pressable 
+                key={playlist.playlist_id} 
+                style={styles.playlistCard}
+                onPress={() => handlePlaylistClick(playlist)}
+              >
+                <Text style={styles.playlistName}>{playlist.playlist_name}</Text>
+                <Text style={styles.playlistContext}>
+                  Score: {playlist.score?.toFixed(1)} • 
+                  Context: {playlist.location_category || 'Any'} • 
+                  {playlist.time_of_day_category || 'Anytime'}
+                </Text>
+                <Text style={styles.playlistStats}>
+                  {playlist.times_clicked || 0} plays • 
+                  Created {new Date(playlist.created_at).toLocaleDateString()}
+                </Text>
+              </Pressable>
+            ))}
+          </>
+        ) : (
+          <View style={styles.noPlaylistsContainer}>
+            <Text style={styles.noPlaylistsTitle}>Welcome to RITMO!</Text>
+            <Text style={styles.noPlaylistsText}>
+              We're learning about your music taste. Keep listening to Spotify and we'll create amazing contextual playlists for you.
+            </Text>
+          </View>
+        )}
+      </ScrollView>
+    </LinearGradient>
   )
 }
 
 const styles = StyleSheet.create({
-  container: { flex:1, justifyContent:'center', alignItems:'center', padding:24 },
-  title:     { fontSize:24, marginBottom:16 }
+  container: {
+    flex: 1,
+  },
+  scrollView: {
+    flex: 1,
+    marginTop: 50,
+  },
+  greeting: {
+    marginLeft: 10,
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: 'white',
+    marginBottom: 20,
+  },
+  sectionTitle: {
+    marginLeft: 10,
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: 'white',
+    marginBottom: 15,
+  },
+  setupContainer: {
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 50,
+  },
+  setupTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: 'white',
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  setupSubtitle: {
+    fontSize: 16,
+    color: 'rgba(255, 255, 255, 0.8)',
+    textAlign: 'center',
+    lineHeight: 24,
+    marginBottom: 30,
+  },
+  setupSteps: {
+    alignItems: 'flex-start',
+  },
+  setupStep: {
+    fontSize: 16,
+    color: 'rgba(255, 255, 255, 0.9)',
+    marginBottom: 12,
+  },
+  noPlaylistsContainer: {
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 50,
+  },
+  noPlaylistsTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: 'white',
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  noPlaylistsText: {
+    marginLeft: 10,
+    marginRight: 10,
+    fontSize: 16,
+    color: 'rgba(255, 255, 255, 0.7)',
+    textAlign: 'center',
+    marginTop: 50,
+    lineHeight: 24,
+  },
+  playlistCard: {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    marginHorizontal: 10,
+    marginBottom: 10,
+    padding: 15,
+    borderRadius: 8,
+  },
+  playlistName: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 5,
+  },
+  playlistContext: {
+    color: 'rgba(255, 255, 255, 0.7)',
+    fontSize: 12,
+  },
+  playlistStats: {
+    color: 'rgba(255, 255, 255, 0.5)',
+    fontSize: 11,
+    marginTop: 3,
+  },
 })

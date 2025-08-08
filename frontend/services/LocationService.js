@@ -118,23 +118,59 @@ class LocationService {
     }
   }
 
-  static async getWeather(lat, lon) {
+static async getWeather(lat, lon) {
     try {
-      const url = `http://api.weatherapi.com/v1/current.json?key=${WEATHER_API_KEY}&q=${lat},${lon}`
-      const response = await fetch(url)
-      const data = await response.json()
+      // Use HTTPS and add timeout
+      const url = `https://api.weatherapi.com/v1/current.json?key=${WEATHER_API_KEY}&q=${lat},${lon}`
       
-      if (data.current) {
-        return {
-          weather: data.current.condition.text,
-          temperature: data.current.temp_c
+      console.log('🌤️ Fetching weather...')
+      
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+        },
+        // Add timeout for mobile
+        timeout: 10000
+      }).catch(error => {
+        console.error('🌤️ Weather fetch error:', error)
+        // Return default if network fails
+        return null
+      })
+      
+      if (!response) {
+        console.log('🌤️ No weather response, using defaults')
+        return { 
+          weather: "Unknown", 
+          temperature: 20  // Default temp so trigger can categorize
         }
       }
       
-      return { weather: "Unknown", temperature: null }
+      const data = await response.json()
+      
+      if (data.current) {
+        const weather = data.current.condition.text
+        const temperature = data.current.temp_c
+        
+        console.log(`🌤️ Weather: ${weather}, Temp: ${temperature}°C`)
+        
+        return {
+          weather: weather,
+          temperature: temperature
+        }
+      }
+      
+      return { 
+        weather: "Unknown", 
+        temperature: 20  // Default temp
+      }
     } catch (error) {
       console.error('❌ Weather API error:', error)
-      return { weather: "Unknown", temperature: null }
+      // Return with default temperature so trigger can still categorize
+      return { 
+        weather: "Unknown", 
+        temperature: 20  // Default temp that will be categorized as "nice"
+      }
     }
   }
 
@@ -193,7 +229,7 @@ class LocationService {
         latitude: latitude,
         longitude: longitude,
         location_category: category,
-        weather_category: weather,
+        weather: weather,
         temperature: temperature,
         city: city,
         timestamp: new Date().toISOString()

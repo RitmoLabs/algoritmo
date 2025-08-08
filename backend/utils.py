@@ -278,7 +278,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         prompt = (
             f"Create a short, catchy playlist name for: {context_string}. "
             "Note that 0=Sunday, 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, "
-            "5=Friday, 6=Saturday. Just give me the playlist name, nothing else."
+            "5=Friday, 6=Saturday. If you see Other, don't mention Other in playlist name. Just give me the playlist name, nothing else."
         )
         
         client = openai.OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
