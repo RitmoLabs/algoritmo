@@ -1,4 +1,4 @@
-# api.py - FIXED to use existing time fields
+# api.py
 from flask import Flask, request, jsonify
 from datetime import datetime, timezone
 import os
@@ -92,48 +92,17 @@ def get_weather_backend(lat, lng):
         
         if response.status_code != 200:
             print(f"❌ Weather API error: {data}")
-            return {"city": "Unknown", "weather": "Unknown", "temperature": None, "weather_category": "gloomy"}
-        
-        raw_weather = data["current"]["condition"]["text"]
-        temperature = data["current"]["temp_c"]
-        
-        # *** ADD WEATHER CATEGORIZATION LOGIC (moved from mobile) ***
-        weather_category = categorize_weather(raw_weather, temperature)
+            return {"city": "Unknown", "weather": "Unknown", "temperature": None}
         
         return {
             "city": data.get("location", {}).get("name", "Unknown"),
-            "weather": raw_weather,
-            "temperature": temperature,
-            "weather_category": weather_category  # *** ADD THIS ***
+            "weather": data["current"]["condition"]["text"],
+            "temperature": data["current"]["temp_c"]
         }
         
     except Exception as e:
         print(f"❌ Weather API error: {e}")
-        return {"city": "Unknown", "weather": "Unknown", "temperature": None, "weather_category": "gloomy"}
-
-def categorize_weather(weather, temperature):
-    """Categorize weather as nice, gloomy, or cold (moved from mobile app)"""
-    # Check temperature first
-    if temperature and temperature < 10:
-        return 'cold'
-    
-    # Check for gloomy conditions (case-insensitive)
-    if weather and weather.lower:
-        weather_lower = weather.lower()
-        gloomy_conditions = ['rain', 'drizzle', 'thunderstorm', 'thunder', 'storm',
-                            'showers', 'fog', 'mist', 'haze', 'overcast']
-        
-        if any(condition in weather_lower for condition in gloomy_conditions):
-            return 'gloomy'
-        # Only mark as nice if it's actually nice weather
-        elif any(condition in weather_lower for condition in ['sunny', 'clear', 'partly cloudy', 'cloudy']):
-            return 'nice'
-        # Default to gloomy for unknown weather
-        else:
-            return 'gloomy'
-    
-    # If weather was null/undefined, default to gloomy
-    return 'gloomy'
+        return {"city": "Unknown", "weather": "Unknown", "temperature": None}
 
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
@@ -166,30 +135,28 @@ def handle_location_update():
         print(f"🏢 Location category: {location_category}")
         print(f"🌤️ Weather: {weather_data}")
         
-        # *** CRITICAL FIX: Use the existing time fields instead of recalculating ***
-        # The mobile app already stored the correct LOCAL time info!
-        time_of_day_category = location.get('time_of_day_category', 'unknown')
-        day_of_week_category = location.get('day_of_week_category', 0)
-        
-        print(f"⏰ Using existing time data from mobile: {time_of_day_category}, day {day_of_week_category}")
+        # Get time context
+        now = datetime.now(timezone.utc)
+        hour = now.hour
+        time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
+        day_of_week_category = now.weekday()  # 0 = Monday, 6 = Sunday
         
         # Update the record with categorized data
         update_result = supabase.table("user_locations").update({
             'location_category': location_category,
             'city': weather_data['city'],
             'weather': weather_data['weather'],
-            'temperature': weather_data['temperature'],
-            'weather_category': weather_data['weather_category']  # *** ADD THIS ***
+            'temperature': weather_data['temperature']
         }).eq('id', location['id']).execute()
         
         print(f"✅ Updated location record with categories")
         
-        # BUILD CONTEXT FOR PLAYLIST GENERATION using existing time data
+        # BUILD CONTEXT FOR PLAYLIST GENERATION
         context = {
             "location_category": location_category,
-            "weather_category": weather_data['weather_category'],  # *** USE CATEGORIZED WEATHER ***
-            "time_of_day_category": time_of_day_category,  # From mobile device
-            "day_of_week_category": day_of_week_category   # From mobile device
+            "weather_category": weather_data['weather'],  # Already categorized
+            "time_of_day_category": time_of_day_category,
+            "day_of_week_category": day_of_week_category
         }
         
         print(f"🎯 Context: {context}")
