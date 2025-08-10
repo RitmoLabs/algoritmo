@@ -1,4 +1,4 @@
-// screens/AuthScreen.js - Fixed with forced refresh token and show_dialog
+// screens/AuthScreen.js - FIXED with timezone in correct location
 import React, { useState, useEffect } from 'react'
 import { SafeAreaView, View, Image, Text, Pressable, Alert, StyleSheet } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
@@ -155,47 +155,15 @@ export default function AuthScreen({ onSignIn }) {
           })
           
           const profile = await profileResponse.json()
-
-          const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-          console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
-
-          // Then in your signUp call, add timezone to the user data:
-          const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
-            email: profile.email,
-            password: `spotify_${profile.id}_${profile.email}`,
-            options: {
-              data: {
-                full_name: profile.display_name,
-                spotify_id: profile.id,
-                avatar_url: profile.images?.[0]?.url,
-                spotify_access_token: tokens.access_token,
-                spotify_refresh_token: tokens.refresh_token || 'PENDING_REFRESH_TOKEN',
-                timezone: deviceTimezone  // *** ADD THIS LINE ***
-              }
-            }
-          })
-
-          // And also create the users table record with timezone:
-          // Add this after successful signUp/signIn:
-          const { error: userTableError } = await supabase
-            .from('users')
-            .upsert({
-              id: user.id,
-              timezone: deviceTimezone  // *** ADD THIS ***
-            }, {
-              onConflict: 'id'
-            })
-
-          if (userTableError) {
-            console.warn("⚠️ Failed to set user timezone:", userTableError)
-          } else {
-            console.log(`✅ User timezone set to ${deviceTimezone}`)
-          }
           console.log("👤 Spotify profile:", {
             id: profile.id,
             email: profile.email,
             display_name: profile.display_name
           })
+
+          // *** DETECT TIMEZONE ONCE ***
+          const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+          console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
           
           // Step 3: Create/update user in Supabase
           let user = null
@@ -236,7 +204,7 @@ export default function AuthScreen({ onSignIn }) {
               session = signInData?.session
             }
             
-            // Update tokens in user metadata
+            // Update tokens AND timezone in user metadata
             if (user && tokens.refresh_token) {
               const { error: updateError } = await supabase.auth.updateUser({
                 data: {
@@ -244,10 +212,27 @@ export default function AuthScreen({ onSignIn }) {
                   spotify_refresh_token: tokens.refresh_token,
                   spotify_id: profile.id,
                   full_name: profile.display_name,
+                  timezone: deviceTimezone  // *** ADD TIMEZONE HERE ***
                 }
               })
               
               if (updateError) console.warn("⚠️ Failed to update user metadata:", updateError)
+            }
+            
+            // *** ALSO UPDATE THE USERS TABLE WITH TIMEZONE (NOW user IS DEFINED) ***
+            const { error: userTableError } = await supabase
+              .from('users')
+              .upsert({
+                id: user.id,
+                timezone: deviceTimezone
+              }, {
+                onConflict: 'id'
+              })
+
+            if (userTableError) {
+              console.warn("⚠️ Failed to set user timezone:", userTableError)
+            } else {
+              console.log(`✅ Existing user timezone updated to ${deviceTimezone}`)
             }
             
           } else {
@@ -263,6 +248,7 @@ export default function AuthScreen({ onSignIn }) {
                   avatar_url: profile.images?.[0]?.url,
                   spotify_access_token: tokens.access_token,
                   spotify_refresh_token: tokens.refresh_token || 'PENDING_REFRESH_TOKEN',
+                  timezone: deviceTimezone  // *** ADD TIMEZONE HERE ***
                 }
               }
             })
@@ -279,6 +265,22 @@ export default function AuthScreen({ onSignIn }) {
             
             user = signInData?.user
             session = signInData?.session
+
+            // *** CREATE USERS TABLE RECORD WITH TIMEZONE (NOW user IS DEFINED) ***
+            const { error: userTableError } = await supabase
+              .from('users')
+              .upsert({
+                id: user.id,
+                timezone: deviceTimezone
+              }, {
+                onConflict: 'id'
+              })
+
+            if (userTableError) {
+              console.warn("⚠️ Failed to set user timezone:", userTableError)
+            } else {
+              console.log(`✅ New user timezone set to ${deviceTimezone}`)
+            }
           }
           
           // Step 4: CRITICAL - Store the refresh token in active_listeners
@@ -339,6 +341,7 @@ export default function AuthScreen({ onSignIn }) {
                 ...user.user_metadata,
                 spotify_refresh_token: tokens.refresh_token || refreshTokenToStore,
                 spotify_access_token: tokens.access_token,
+                timezone: deviceTimezone  // *** PASS TIMEZONE TO ONBOARDING ***
               }
             }
             
