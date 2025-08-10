@@ -1,9 +1,10 @@
-# api.py
+# api.py - Updated with Spotify token exchange endpoint
 from flask import Flask, request, jsonify
 from datetime import datetime, timezone
 import os
 import requests
 import math
+import base64
 from dotenv import load_dotenv
 from supabase import create_client
 from location_monitor import generate_playlist_for_user, check_context_change
@@ -16,6 +17,164 @@ supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
 # API Keys for backend location processing
 GOOGLE_PLACES_API_KEY = os.getenv("GOOGLE_PLACES_API_KEY")
 WEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
+
+# Spotify credentials (ONLY on server, never exposed to client)
+SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
+SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
+
+@app.route('/api/spotify/exchange-token', methods=['POST'])
+def exchange_spotify_token():
+    """
+    Exchange Spotify authorization code for tokens.
+    This keeps the client_secret secure on the server.
+    """
+    try:
+        data = request.json
+        code = data.get('code')
+        redirect_uri = data.get('redirect_uri')
+        code_verifier = data.get('code_verifier')  # For PKCE
+        
+        if not code or not redirect_uri:
+            return jsonify({"error": "Missing code or redirect_uri"}), 400
+        
+        print(f"🔄 Exchanging Spotify code for tokens...")
+        print(f"📝 Code: {code[:20]}...")
+        print(f"🔗 Redirect URI: {redirect_uri}")
+        
+        # Prepare token exchange request
+        token_url = "https://accounts.spotify.com/api/token"
+        
+        # Try PKCE flow first (if code_verifier provided)
+        if code_verifier:
+            print("🔐 Using PKCE flow with code_verifier")
+            token_data = {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "client_id": SPOTIFY_CLIENT_ID,
+                "code_verifier": code_verifier
+            }
+            headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        else:
+            # Use client credentials flow (with secret)
+            print("🔐 Using client credentials flow")
+            auth_header = base64.b64encode(
+                f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()
+            ).decode()
+            
+            token_data = {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri
+            }
+            headers = {
+                "Authorization": f"Basic {auth_header}",
+                "Content-Type": "application/x-www-form-urlencoded"
+            }
+        
+        # Exchange code for tokens
+        response = requests.post(token_url, data=token_data, headers=headers)
+        
+        if response.status_code != 200:
+            print(f"❌ Spotify token exchange failed: {response.status_code}")
+            print(f"Response: {response.text}")
+            return jsonify({
+                "error": "Token exchange failed",
+                "details": response.text
+            }), response.status_code
+        
+        tokens = response.json()
+        
+        # ALWAYS get a refresh token with client credentials
+        if not tokens.get('refresh_token') and not code_verifier:
+            print("⚠️ No refresh token in response, this shouldn't happen with client credentials")
+        
+        print(f"✅ Token exchange successful!")
+        print(f"🔑 Access token: {tokens.get('access_token', '')[:20]}...")
+        print(f"🔑 Refresh token: {'Present' if tokens.get('refresh_token') else 'MISSING'}")
+        
+        # Get user profile with the new access token
+        profile_response = requests.get(
+            "https://api.spotify.com/v1/me",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"}
+        )
+        
+        if profile_response.status_code != 200:
+            print(f"❌ Failed to get Spotify profile: {profile_response.status_code}")
+            return jsonify({"error": "Failed to get user profile"}), 500
+        
+        profile = profile_response.json()
+        print(f"👤 Got profile for: {profile.get('display_name')} ({profile.get('id')})")
+        
+        # Return tokens and profile to mobile app
+        return jsonify({
+            "access_token": tokens.get("access_token"),
+            "refresh_token": tokens.get("refresh_token"),
+            "expires_in": tokens.get("expires_in"),
+            "scope": tokens.get("scope"),
+            "profile": {
+                "id": profile.get("id"),
+                "email": profile.get("email"),
+                "display_name": profile.get("display_name"),
+                "images": profile.get("images")
+            }
+        })
+        
+    except Exception as e:
+        print(f"❌ Token exchange error: {e}")
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/api/spotify/refresh-token', methods=['POST'])
+def refresh_spotify_token():
+    """
+    Refresh a Spotify access token using a refresh token.
+    This endpoint is used by the backend services.
+    """
+    try:
+        data = request.json
+        refresh_token = data.get('refresh_token')
+        
+        if not refresh_token:
+            return jsonify({"error": "Missing refresh_token"}), 400
+        
+        print(f"🔄 Refreshing Spotify token...")
+        
+        # Use client credentials to refresh
+        auth_header = base64.b64encode(
+            f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()
+        ).decode()
+        
+        token_url = "https://accounts.spotify.com/api/token"
+        response = requests.post(
+            token_url,
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token
+            },
+            headers={
+                "Authorization": f"Basic {auth_header}",
+                "Content-Type": "application/x-www-form-urlencoded"
+            }
+        )
+        
+        if response.status_code != 200:
+            print(f"❌ Token refresh failed: {response.status_code}")
+            return jsonify({
+                "error": "Token refresh failed",
+                "details": response.text
+            }), response.status_code
+        
+        tokens = response.json()
+        print(f"✅ Token refreshed successfully")
+        
+        return jsonify({
+            "access_token": tokens.get("access_token"),
+            "expires_in": tokens.get("expires_in")
+        })
+        
+    except Exception as e:
+        print(f"❌ Token refresh error: {e}")
+        return jsonify({"error": str(e)}), 500
 
 def haversine(lat1, lon1, lat2, lon2):
     """Calculate distance in km between two lat/lon points"""
@@ -56,7 +215,7 @@ def get_location_category_backend(lat, lng):
                 closest = distance
                 best_types = types
 
-        # Map types to categories (same logic as your Pythonista script)
+        # Map types to categories
         category = "Other"
         
         if any(t in best_types for t in ["gym", "health_club"]):
@@ -154,16 +313,16 @@ def handle_location_update():
         # BUILD CONTEXT FOR PLAYLIST GENERATION
         context = {
             "location_category": location_category,
-            "weather_category": weather_data['weather'],  # Already categorized
+            "weather_category": weather_data['weather'],
             "time_of_day_category": time_of_day_category,
             "day_of_week_category": day_of_week_category
         }
         
         print(f"🎯 Context: {context}")
         
-        # CHECK IF CONTEXT CHANGED AND GENERATE PLAYLIST IMMEDIATELY
+        # CHECK IF CONTEXT CHANGED AND GENERATE PLAYLIST
         if check_context_change(user_id, context):
-            print(f"🔄 Context change detected - generating playlist immediately")
+            print(f"🔄 Context change detected - generating playlist")
             
             try:
                 playlist_result = generate_playlist_for_user(user_id, context)
@@ -180,7 +339,6 @@ def handle_location_update():
                 
             except Exception as playlist_error:
                 print(f"❌ Playlist generation failed: {playlist_error}")
-                # Still return success for location update, even if playlist fails
                 return jsonify({
                     "status": "success",
                     "message": "Location categorized, playlist generation failed",
@@ -214,7 +372,7 @@ def health_check():
 
 @app.route('/api/user/<user_id>/playlists', methods=['GET'])
 def get_user_playlists(user_id):
-    """Get all playlists for a user (for playlist screen)"""
+    """Get all playlists for a user"""
     try:
         result = supabase.table("personalized_playlists").select("*").eq("user_id", user_id).order("created_at", desc=True).execute()
         
@@ -227,9 +385,8 @@ def get_user_playlists(user_id):
 
 @app.route('/api/user/<user_id>/current-playlist', methods=['GET']) 
 def get_current_playlist(user_id):
-    """Get playlist for user's current context (for home screen)"""
+    """Get playlist for user's current context"""
     try:
-        # Get latest context
         latest = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
         
         if not latest.data:
@@ -237,7 +394,6 @@ def get_current_playlist(user_id):
             
         context = latest.data[0]
         
-        # Find matching playlist
         playlist = supabase.table("personalized_playlists").select("*").eq("user_id", user_id).eq("location_category", context["location_category"]).eq("weather_category", context["weather_category"]).eq("time_of_day_category", context["time_of_day_category"]).eq("day_of_week_category", context["day_of_week_category"]).order("created_at", desc=True).limit(1).execute()
         
         if playlist.data:
