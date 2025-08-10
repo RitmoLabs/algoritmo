@@ -1,6 +1,7 @@
-// services/LocationService.js - FIXED to use backend for API calls
+// services/LocationService.js - UPDATED to send data to backend
 import * as Location from 'expo-location'
 import { supabase } from '../supabase.js'
+import Constants from 'expo-constants'
 
 class LocationService {
   static lastKnownLocation = null
@@ -85,7 +86,7 @@ class LocationService {
         }
       }
   
-      console.log('📍 Significant location change detected, updating...')
+      console.log('📍 Significant location change detected, processing...')
   
       // GET LOCAL TIME INFO - This is LOCAL to the device!
       const now = new Date()
@@ -104,49 +105,36 @@ class LocationService {
       const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
       const dayOfWeekName = dayNames[dayOfWeek]
       
-      // *** SIMPLIFIED: Just store location + time data, let backend handle APIs ***
-      const data = {
+      console.log(`⏰ Time category: ${timeOfDayCategory}, Day: ${dayOfWeekName}`)
+  
+      // *** SEND EVERYTHING TO BACKEND - let it handle the database insert ***
+      const locationData = {
         user_id: userId,
         latitude: latitude,
         longitude: longitude,
-        time_of_day: hour,  // LOCAL hour stored as int4
+        time_of_day: hour,  // LOCAL hour
         time_of_day_category: timeOfDayCategory,  // Based on LOCAL hour
         day_of_week: dayOfWeekName,  // LOCAL day name
         day_of_week_category: dayOfWeek,  // LOCAL day number (0-6)
-        timestamp: new Date().toISOString(),  // UTC timestamp for consistency
-        // Leave these fields for backend to fill:
-        location_category: null,
-        weather: null,
-        weather_category: null,
-        temperature: null,
-        city: null,
-        state: null
+        timestamp: new Date().toISOString()  // UTC timestamp
       }
   
-      console.log('📤 Sending basic location data to database...')
-  
-      const { error } = await supabase
-        .from('user_locations')
-        .insert(data)
-  
-      if (error) {
-        console.error('❌ Failed to update user location:', error)
-      } else {
-        console.log('✅ Saved basic location data successfully')
-        this.lastKnownLocation = { latitude, longitude }
-        
-        // *** NOW trigger backend to process the location and add missing data ***
-        await this.triggerBackendLocationProcessing(userId)
-      }
+      console.log('📤 Sending location + time data to backend for full processing...')
+      
+      // Store for next comparison
+      this.lastKnownLocation = { latitude, longitude }
+      
+      // Let backend handle everything: APIs + database insert
+      await this.triggerBackendLocationProcessing(userId, locationData)
   
     } catch (error) {
       console.error('❌ Location service error:', error)
     }
   }
 
-  static async triggerBackendLocationProcessing(userId) {
+  static async triggerBackendLocationProcessing(userId, locationData) {
     try {
-      console.log('🎵 Triggering backend location processing...')
+      console.log('🎵 Sending location data to backend for full processing...')
       
       const response = await fetch('https://ritmo-api.onrender.com/api/location-update', {
         method: 'POST',
@@ -155,6 +143,7 @@ class LocationService {
         },
         body: JSON.stringify({ 
           user_id: userId,
+          location_data: locationData,  // Send the location + time data
           timestamp: new Date().toISOString()
         })
       })
