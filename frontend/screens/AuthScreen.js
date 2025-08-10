@@ -155,6 +155,42 @@ export default function AuthScreen({ onSignIn }) {
           })
           
           const profile = await profileResponse.json()
+
+          const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+          console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
+
+          // Then in your signUp call, add timezone to the user data:
+          const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+            email: profile.email,
+            password: `spotify_${profile.id}_${profile.email}`,
+            options: {
+              data: {
+                full_name: profile.display_name,
+                spotify_id: profile.id,
+                avatar_url: profile.images?.[0]?.url,
+                spotify_access_token: tokens.access_token,
+                spotify_refresh_token: tokens.refresh_token || 'PENDING_REFRESH_TOKEN',
+                timezone: deviceTimezone  // *** ADD THIS LINE ***
+              }
+            }
+          })
+
+          // And also create the users table record with timezone:
+          // Add this after successful signUp/signIn:
+          const { error: userTableError } = await supabase
+            .from('users')
+            .upsert({
+              id: user.id,
+              timezone: deviceTimezone  // *** ADD THIS ***
+            }, {
+              onConflict: 'id'
+            })
+
+          if (userTableError) {
+            console.warn("⚠️ Failed to set user timezone:", userTableError)
+          } else {
+            console.log(`✅ User timezone set to ${deviceTimezone}`)
+          }
           console.log("👤 Spotify profile:", {
             id: profile.id,
             email: profile.email,
