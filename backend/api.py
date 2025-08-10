@@ -263,9 +263,11 @@ def get_weather_backend(lat, lng):
         print(f"❌ Weather API error: {e}")
         return {"city": "Unknown", "weather": "Unknown", "temperature": None}
 
+# In api.py, update the location-update endpoint:
+
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
-    """Called by mobile app when significant location change detected"""
+    """Process location with user's timezone"""
     try:
         data = request.json
         user_id = data.get('user_id')
@@ -275,7 +277,12 @@ def handle_location_update():
         
         print(f"📱 Received location update for user: {user_id}")
         
-        # Get user's latest raw location from database
+        # Get user's timezone
+        user_result = supabase.table("users").select("timezone").eq("id", user_id).single().execute()
+        user_timezone = user_result.data.get("timezone", "UTC") if user_result.data else "UTC"
+        print(f"🕐 User timezone: {user_timezone}")
+        
+        # Get latest location
         latest = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
         
         if not latest.data:
@@ -285,40 +292,52 @@ def handle_location_update():
         lat = location['latitude']
         lng = location['longitude']
         
-        print(f"📍 Processing location: {lat}, {lng}")
+        # The mobile app already sent correct local time values!
+        # Just use them instead of recalculating
+        time_of_day_category = location['time_of_day_category']
+        day_of_week_category = location['day_of_week_category']
         
-        # Call Google Places and Weather APIs from backend (secure)
+        print(f"📍 Processing location: {lat}, {lng}")
+        print(f"⏰ Using local context: {time_of_day_category} on day {day_of_week_category}")
+        
+        # Call APIs for location and weather
         location_category = get_location_category_backend(lat, lng)
         weather_data = get_weather_backend(lat, lng)
         
-        print(f"🏢 Location category: {location_category}")
-        print(f"🌤️ Weather: {weather_data}")
+        # Categorize weather
+        temperature = weather_data.get('temperature', 20)
+        weather_text = weather_data.get('weather', 'Unknown').lower()
         
-        # Get time context
-        now = datetime.now(timezone.utc)
-        hour = now.hour
-        time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
-        day_of_week_category = now.weekday()  # 0 = Monday, 6 = Sunday
+        if temperature < 10:
+            weather_category = 'cold'
+        elif any(w in weather_text for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']):
+            weather_category = 'gloomy'
+        else:
+            weather_category = 'nice'
         
-        # Update the record with categorized data
+        print(f"🏢 Location: {location_category}")
+        print(f"🌤️ Weather: {weather_text} -> {weather_category}")
+        
+        # Update the record
         update_result = supabase.table("user_locations").update({
             'location_category': location_category,
             'city': weather_data['city'],
             'weather': weather_data['weather'],
-            'temperature': weather_data['temperature']
+            'weather_category': weather_category,
+            'temperature': temperature
         }).eq('id', location['id']).execute()
         
-        print(f"✅ Updated location record with categories")
+        print(f"✅ Updated location record")
         
-        # BUILD CONTEXT FOR PLAYLIST GENERATION
+        # Build context using the LOCAL time values from mobile
         context = {
             "location_category": location_category,
-            "weather_category": weather_data['weather'],
+            "weather_category": weather_category,
             "time_of_day_category": time_of_day_category,
             "day_of_week_category": day_of_week_category
         }
         
-        print(f"🎯 Context: {context}")
+        print(f"🎯 Final context: {context}")
         
         # CHECK IF CONTEXT CHANGED AND GENERATE PLAYLIST
         if check_context_change(user_id, context):
