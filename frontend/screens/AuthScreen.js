@@ -161,7 +161,7 @@ export default function AuthScreen({ onSignIn }) {
             display_name: profile.display_name
           })
 
-          // *** DETECT TIMEZONE ONCE ***
+          // *** MINIMAL CHANGE: Add timezone detection right after profile ***
           const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
           console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
           
@@ -204,7 +204,7 @@ export default function AuthScreen({ onSignIn }) {
               session = signInData?.session
             }
             
-            // Update tokens AND timezone in user metadata
+            // Update tokens in user metadata
             if (user && tokens.refresh_token) {
               const { error: updateError } = await supabase.auth.updateUser({
                 data: {
@@ -212,27 +212,10 @@ export default function AuthScreen({ onSignIn }) {
                   spotify_refresh_token: tokens.refresh_token,
                   spotify_id: profile.id,
                   full_name: profile.display_name,
-                  timezone: deviceTimezone  // *** ADD TIMEZONE HERE ***
                 }
               })
               
               if (updateError) console.warn("⚠️ Failed to update user metadata:", updateError)
-            }
-            
-            // *** ALSO UPDATE THE USERS TABLE WITH TIMEZONE (NOW user IS DEFINED) ***
-            const { error: userTableError } = await supabase
-              .from('users')
-              .upsert({
-                id: user.id,
-                timezone: deviceTimezone
-              }, {
-                onConflict: 'id'
-              })
-
-            if (userTableError) {
-              console.warn("⚠️ Failed to set user timezone:", userTableError)
-            } else {
-              console.log(`✅ Existing user timezone updated to ${deviceTimezone}`)
             }
             
           } else {
@@ -350,6 +333,22 @@ export default function AuthScreen({ onSignIn }) {
               console.log("✅ User onboarded successfully")
             } catch (onboardError) {
               console.error("⚠️ Onboarding error (non-fatal):", onboardError)
+            }
+
+            // *** ADD USERS TABLE UPSERT AT THE VERY END ***
+            const { error: finalUserTableError } = await supabase
+              .from('users')
+              .upsert({
+                id: user.id,
+                timezone: deviceTimezone
+              }, {
+                onConflict: 'id'
+              })
+
+            if (finalUserTableError) {
+              console.warn("⚠️ Failed to set user timezone:", finalUserTableError)
+            } else {
+              console.log(`✅ User timezone set to ${deviceTimezone}`)
             }
             
             onSignIn(user)
