@@ -31,11 +31,20 @@ def haversine(lat1, lon1, lat2, lon2):
 def get_location_category_backend(lat, lng):
     """Categorize location using Google Places API (backend)"""
     try:
-        url = f"https://maps.googleapis.com/maps/api/place/nearbysearch/json?location={lat},{lng}&radius=50&key={GOOGLE_PLACES_API_KEY}"
+        # DEBUG LINES
+        api_key = os.getenv("GOOGLE_PLACES_API_KEY")
+        print(f"🔑 GOOGLE_PLACES_API_KEY: {'Present' if api_key else 'MISSING'}")
+        if api_key:
+            print(f"🔑 Key preview: {api_key[:15]}...")
+        
+        url = f"https://maps.googleapis.com/maps/api/place/nearbysearch/json?location={lat},{lng}&radius=50&key={api_key}"
+        print(f"🌐 Request URL: {url}")
+        
         response = requests.get(url)
         data = response.json()
         
         print(f"🏢 Places API response status: {response.status_code}")
+        print(f"🏢 Full response: {data}")  # LOG FULL RESPONSE
         
         if response.status_code != 200:
             print(f"❌ Places API error: {data}")
@@ -103,8 +112,6 @@ def get_weather_backend(lat, lng):
     except Exception as e:
         print(f"❌ Weather API error: {e}")
         return {"city": "Unknown", "weather": "Unknown", "temperature": None}
-        
-# Add this debug code to api.py to check environment variables
 
 @app.route('/api/debug-env', methods=['GET'])
 def debug_env():
@@ -116,29 +123,6 @@ def debug_env():
         "SUPABASE_KEY": "Present" if os.getenv("SUPABASE_KEY") else "MISSING",
         "google_key_preview": os.getenv("GOOGLE_PLACES_API_KEY", "MISSING")[:10] + "..." if os.getenv("GOOGLE_PLACES_API_KEY") else "MISSING"
     })
-
-# Also add debug logging to get_location_category_backend function
-def get_location_category_backend(lat, lng):
-    """Categorize location using Google Places API (backend)"""
-    try:
-        # ADD THESE DEBUG LINES
-        api_key = os.getenv("GOOGLE_PLACES_API_KEY")
-        print(f"🔑 GOOGLE_PLACES_API_KEY: {'Present' if api_key else 'MISSING'}")
-        if api_key:
-            print(f"🔑 Key preview: {api_key[:15]}...")
-        
-        url = f"https://maps.googleapis.com/maps/api/place/nearbysearch/json?location={lat},{lng}&radius=50&key={api_key}"
-        print(f"🌐 Request URL: {url}")
-        
-        response = requests.get(url)
-        data = response.json()
-        
-        print(f"🏢 Places API response status: {response.status_code}")
-        print(f"🏢 Full response: {data}")  # LOG FULL RESPONSE
-        
-        if response.status_code != 200:
-            print(f"❌ Places API error: {data}")
-            return "Other"
 
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
