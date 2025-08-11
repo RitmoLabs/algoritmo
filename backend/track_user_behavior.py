@@ -1,9 +1,9 @@
-# track_user_behavior.py - COMPLETE FILE with timezone and backend refresh fixes
+# track_user_behavior.py
 import requests
 import os
 import json
 import time
-import pytz
+import base64
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 from supabase import create_client
@@ -17,43 +17,54 @@ SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-API_BASE_URL = "https://ritmo-api.onrender.com"  # Your Render backend
 
 # Initialize Supabase client
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-def get_user_timezone(user_id):
-    """Get user's timezone from database"""
-    try:
-        result = supabase_client.table("users").select("timezone").eq("id", user_id).single().execute()
-        return result.data.get("timezone", "UTC") if result.data else "UTC"
-    except:
-        return "UTC"
-
 def refresh_spotify_access_token(spotify_refresh_token):
-    """Refresh the Spotify access token using backend API endpoint.
-    This ensures client_secret stays secure on the server.
+    """Refresh the Spotify access token using the refresh token.
+    Tries PKCE flow first (for mobile tokens), then client credentials (for dev tokens).
     """
-    try:
-        print("🔄 Refreshing token via backend API...")
+    url = "https://accounts.spotify.com/api/token"
+    
+    # First, try PKCE flow (for mobile app tokens)
+    print("🔄 Attempting PKCE token refresh...")
+    data_pkce = {
+        "grant_type": "refresh_token",
+        "refresh_token": spotify_refresh_token,
+        "client_id": SPOTIFY_CLIENT_ID,
+        # NO client_secret for PKCE tokens!
+    }
+    
+    response = requests.post(url, data=data_pkce)
+    
+    if response.status_code == 200:
+        access_token = response.json().get("access_token")
+        print("✅ Successfully refreshed Spotify token (PKCE flow).")
+        return access_token
+    else:
+        print(f"⚠️ PKCE refresh failed ({response.status_code}), trying client credentials...")
         
-        response = requests.post(
-            f"{API_BASE_URL}/api/spotify/refresh-token",
-            json={"refresh_token": spotify_refresh_token},
-            headers={"Content-Type": "application/json"}
-        )
+        # Fall back to client credentials flow (for developer tokens)
+        auth_header = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
+        headers = {
+            "Authorization": f"Basic {auth_header}",
+            "Content-Type": "application/x-www-form-urlencoded"
+        }
+        data_creds = {
+            "grant_type": "refresh_token",
+            "refresh_token": spotify_refresh_token
+        }
+        
+        response = requests.post(url, headers=headers, data=data_creds)
         
         if response.status_code == 200:
-            data = response.json()
-            print("✅ Token refreshed successfully via backend")
-            return data.get("access_token")
+            access_token = response.json().get("access_token")
+            print("✅ Successfully refreshed Spotify token (client credentials).")
+            return access_token
         else:
-            print(f"❌ Backend refresh failed: {response.status_code} - {response.text}")
+            print(f"❌ Both refresh methods failed: {response.status_code} - {response.text}")
             return None
-            
-    except Exception as e:
-        print(f"❌ Error calling backend refresh endpoint: {e}")
-        return None
 
 
 def get_currently_playing(spotify_refresh_token):
@@ -106,7 +117,7 @@ def get_currently_playing(spotify_refresh_token):
 
 def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
     """Insert a new song into Supabase if it doesn't already exist.
-    Also fetches and adds context from user_locations with proper timezone handling."""
+    Also fetches and adds context from user_locations (replacing trigger functionality)."""
     print(f"🔍 Checking if {song_name} exists at {stored_timestamp}...")
     
     existing_entry = supabase_client.table("spotify_listening_history") \
@@ -120,62 +131,34 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
         print(f"⏭️ Skipping {song_name}, already exists.")
         return
     
-    # Get user's timezone
-    user_tz_str = get_user_timezone(user_id)
-    user_tz = pytz.timezone(user_tz_str)
-    
-    # Convert timestamp to user's timezone for context
-    utc_dt = datetime.fromisoformat(stored_timestamp.replace('Z', '+00:00'))
-    local_dt = utc_dt.astimezone(user_tz)
-    
-    # Calculate context based on USER'S LOCAL TIME
-    hour = local_dt.hour
-    python_weekday = local_dt.weekday()  # 0=Monday, 6=Sunday
-    day_of_week = (python_weekday + 1) % 7  # Convert to 0=Sunday, 6=Saturday
-
-    print(f"🕐 User timezone: {user_tz_str}, Local time: {hour}:00, Day: {day_of_week} (0=Sun)")
-    
-    time_of_day_category = (
-        "morning" if 4 <= hour < 11 else
-        "afternoon" if 11 <= hour < 18 else
-        "night"
-    )
-    
-    print(f"🕐 User timezone: {user_tz_str}, Local time: {hour}:00, Day: {day_of_week}")
-    
-    # Get the most recent location context for this user
+    # NEW: Get the most recent location context for this user (replacing trigger logic)
     location_context = supabase_client.table("user_locations") \
-        .select("location_category, weather_category") \
+        .select("location_category, weather_category, time_of_day_category, day_of_week_category") \
         .eq("user_id", user_id) \
         .lte("timestamp", stored_timestamp) \
-        .order("timestamp", desc=True) \
+        .order("timestamp", {"ascending": False}) \
         .limit(1) \
         .execute()
     
-    # Prepare context data with LOCAL time calculations
+    # Prepare context data
     context_data = {}
     if location_context.data:
         context_data = {
             "location_category": location_context.data[0].get("location_category"),
             "weather_category": location_context.data[0].get("weather_category"),
-            "time_of_day_category": time_of_day_category,  # From user's local time
-            "day_of_week_category": day_of_week  # From user's local time
+            "time_of_day_category": location_context.data[0].get("time_of_day_category"),
+            "day_of_week_category": location_context.data[0].get("day_of_week_category")
         }
-        print(f"📍 Found context with local time: {context_data}")
+        print(f"📍 Found context: {context_data}")
     else:
-        # No location context, but still set time context
-        context_data = {
-            "time_of_day_category": time_of_day_category,
-            "day_of_week_category": day_of_week
-        }
-        print(f"⚠️ No location context found, using time only: {context_data}")
+        print(f"⚠️ No context found for {user_id}")
     
     print(f"🆕 Inserting {song_name} into listening history.")
     
     try:
         response = supabase_client.table("spotify_listening_history").insert({
             "user_id": user_id,
-            "timestamp": stored_timestamp,  # Keep UTC timestamp for sorting
+            "timestamp": stored_timestamp,
             "song_id": song_id,
             "song_name": song_name,
             "artist": artist,
@@ -183,7 +166,7 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
             "replayed": None,
             "duration_listened": None,
             "played": None,
-            **context_data  # Add context fields with LOCAL time categories
+            **context_data  # Add context fields from user_locations
         }).execute()
         
         if response.data:
@@ -218,7 +201,7 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
         if response.data:
             print(f"✅ Finalized {song_name}")
             
-            # If played, insert into songs table (replacing trigger logic)
+            # NEW: If played, insert into songs table (replacing trigger logic)
             if played:
                 print(f"🎵 Song was played, inserting into songs table")
                 try:
@@ -255,10 +238,6 @@ def track_user_behavior(user_id, spotify_refresh_token):
     
     print(f"🎵 Starting tracking for user {user_id}")
     print(f"🔑 Token preview: {spotify_refresh_token[:20]}...")
-    
-    # Get user's timezone once at the start
-    user_timezone = get_user_timezone(user_id)
-    print(f"🕐 User timezone: {user_timezone}")
     
     previous_song_id = None
     previous_song_name = None
