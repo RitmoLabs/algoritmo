@@ -57,15 +57,16 @@ def exchange_spotify_token():
             headers = {"Content-Type": "application/x-www-form-urlencoded"}
         else:
             # Use client credentials flow (with secret)
-            print("🔐 Using client credentials flow")
+            print("🔐 Using client credentials flow (required for refresh tokens)")
             auth_header = base64.b64encode(
                 f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()
             ).decode()
-            
+
             token_data = {
                 "grant_type": "authorization_code",
                 "code": code,
-                "redirect_uri": redirect_uri
+                "redirect_uri": redirect_uri,
+                # Don't include code_verifier even if provided
             }
             headers = {
                 "Authorization": f"Basic {auth_header}",
@@ -289,11 +290,34 @@ def handle_location_update():
             return jsonify({"message": "No location data found"}), 404
         
         location = latest.data[0]
+        
+        # NEW: Check if already processed
+        if location.get('location_category') and location.get('weather_category'):
+            print("📍 Location already categorized, skipping API calls")
+            # Still check for playlist generation with existing categories
+            context = {
+                "location_category": location['location_category'],
+                "weather_category": location['weather_category'],
+                "time_of_day_category": location['time_of_day_category'],
+                "day_of_week_category": location['day_of_week_category']
+            }
+            
+            if check_context_change(user_id, context):
+                print(f"🔄 Context change detected with existing categories")
+                playlist_result = generate_playlist_for_user(user_id, context)
+                return jsonify({
+                    "status": "success",
+                    "message": "Using existing categories, playlist generated",
+                    "playlist_generated": True
+                })
+            else:
+                return jsonify({"status": "already_processed"})
+        
+        # If not processed, continue with categorization
         lat = location['latitude']
         lng = location['longitude']
         
         # The mobile app already sent correct local time values!
-        # Just use them instead of recalculating
         time_of_day_category = location['time_of_day_category']
         day_of_week_category = location['day_of_week_category']
         
@@ -302,7 +326,7 @@ def handle_location_update():
         
         # Call APIs for location and weather
         location_category = get_location_category_backend(lat, lng)
-        weather_data = get_weather_backend(lat, lng)
+        weather_data = get_weather_backend(lat, lng)       
         
         # Categorize weather
         temperature = weather_data.get('temperature', 20)

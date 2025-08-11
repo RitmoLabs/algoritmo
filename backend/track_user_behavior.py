@@ -130,7 +130,10 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
     
     # Calculate context based on USER'S LOCAL TIME
     hour = local_dt.hour
-    day_of_week = local_dt.weekday()  # 0=Monday, 6=Sunday
+    python_weekday = local_dt.weekday()  # 0=Monday, 6=Sunday
+    day_of_week = (python_weekday + 1) % 7  # Convert to 0=Sunday, 6=Saturday
+
+    print(f"🕐 User timezone: {user_tz_str}, Local time: {hour}:00, Day: {day_of_week} (0=Sun)")
     
     time_of_day_category = (
         "morning" if 4 <= hour < 11 else
