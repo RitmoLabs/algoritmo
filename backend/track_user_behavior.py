@@ -25,6 +25,15 @@ def refresh_spotify_access_token(spotify_refresh_token):
     """Refresh the Spotify access token using the refresh token.
     Tries PKCE flow first (for mobile tokens), then client credentials (for dev tokens).
     """
+    print(f"🔄 Attempting to refresh token...")
+    print(f"🔑 Input token: {spotify_refresh_token[:30] if spotify_refresh_token else 'NONE'}...")
+    print(f"🔑 CLIENT_ID: {SPOTIFY_CLIENT_ID[:10] if SPOTIFY_CLIENT_ID else 'MISSING'}...")
+    print(f"🔑 CLIENT_SECRET: {'Present' if SPOTIFY_CLIENT_SECRET else 'MISSING'}")
+    
+    if not spotify_refresh_token or spotify_refresh_token.startswith('MANUAL_'):
+        print("❌ Invalid refresh token format")
+        return None
+    
     url = "https://accounts.spotify.com/api/token"
     
     # First, try PKCE flow (for mobile app tokens)
@@ -33,14 +42,19 @@ def refresh_spotify_access_token(spotify_refresh_token):
         "grant_type": "refresh_token",
         "refresh_token": spotify_refresh_token,
         "client_id": SPOTIFY_CLIENT_ID,
-        # NO client_secret for PKCE tokens!
     }
     
+    print(f"📤 PKCE Request data: {data_pkce}")
+    
     response = requests.post(url, data=data_pkce)
+    
+    print(f"📥 PKCE Response status: {response.status_code}")
+    print(f"📥 PKCE Response: {response.text[:200]}...")
     
     if response.status_code == 200:
         access_token = response.json().get("access_token")
         print("✅ Successfully refreshed Spotify token (PKCE flow).")
+        print(f"🔑 New access token: {access_token[:30] if access_token else 'NONE'}...")
         return access_token
     else:
         print(f"⚠️ PKCE refresh failed ({response.status_code}), trying client credentials...")
@@ -56,11 +70,18 @@ def refresh_spotify_access_token(spotify_refresh_token):
             "refresh_token": spotify_refresh_token
         }
         
+        print(f"📤 Client Creds Request data: {data_creds}")
+        print(f"📤 Auth header: Basic {auth_header[:20]}...")
+        
         response = requests.post(url, headers=headers, data=data_creds)
+        
+        print(f"📥 Client Creds Response status: {response.status_code}")
+        print(f"📥 Client Creds Response: {response.text[:200]}...")
         
         if response.status_code == 200:
             access_token = response.json().get("access_token")
             print("✅ Successfully refreshed Spotify token (client credentials).")
+            print(f"🔑 New access token: {access_token[:30] if access_token else 'NONE'}...")
             return access_token
         else:
             print(f"❌ Both refresh methods failed: {response.status_code} - {response.text}")
@@ -69,14 +90,21 @@ def refresh_spotify_access_token(spotify_refresh_token):
 
 def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
+    print(f"🎵 Getting currently playing for token: {spotify_refresh_token[:30] if spotify_refresh_token else 'NONE'}...")
+    
     # Get a fresh token for THIS specific user
     access_token = refresh_spotify_access_token(spotify_refresh_token)
     
     if not access_token:
+        print("❌ Could not get access token")
         return None
-        
+    
     headers = {"Authorization": f"Bearer {access_token}"}
+    print(f"🔑 Using access token: {access_token[:30]}...")
+    
     response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
+    
+    print(f"📥 Spotify API response status: {response.status_code}")
 
     if response.status_code == 401:
         print("🔄 Token expired during request. Refreshing again...")
@@ -85,6 +113,7 @@ def get_currently_playing(spotify_refresh_token):
             return None
         headers = {"Authorization": f"Bearer {access_token}"}
         response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
+        print(f"📥 Retry response status: {response.status_code}")
 
     if response.status_code == 204:
         # No content - nothing playing
@@ -94,7 +123,9 @@ def get_currently_playing(spotify_refresh_token):
     try:
         if response.status_code == 200:
             data = response.json()
-            if data.get("is_playing"):
+            print(f"📊 Playback data: is_playing={data.get('is_playing')}, item={data.get('item', {}).get('name', 'NONE')}")
+            
+            if data.get("is_playing") and data.get("item"):
                 return {
                     "song_id": data["item"]["id"],
                     "song_name": data["item"]["name"],
@@ -105,13 +136,15 @@ def get_currently_playing(spotify_refresh_token):
                     "is_playing": data["is_playing"]
                 }
             else:
-                print("⏸️ Player paused")
+                print("⏸️ Player paused or no item")
                 return None
         else:
             print(f"❌ Unexpected status code: {response.status_code}")
+            print(f"❌ Response body: {response.text[:200]}...")
             return None
     except Exception as e:
         print(f"❌ Error parsing JSON response: {e}")
+        print(f"❌ Response body: {response.text[:200]}...")
         return None
 
 
