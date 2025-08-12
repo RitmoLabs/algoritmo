@@ -1,81 +1,121 @@
-# active_users.py - CRASH CATCHER VERSION
-# Wrap EVERYTHING in try-catch to see what's killing it
+# active_users.py - REAL VERSION with PKCE fix
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from dotenv import load_dotenv
+from supabase import create_client
+from track_user_behavior import get_currently_playing, track_user_behavior
 
-print("🚀 STARTING CRASH CATCHER...")
+load_dotenv()
+supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
 
-try:
-    print("📦 Step 1: Basic imports...")
-    import os
-    import sys
-    import time
-    from datetime import datetime, timezone, timedelta
-    print("✅ Basic imports successful")
+print("🚀 REAL ACTIVE_USERS STARTING...")
+
+def reactivate_listeners():
+    """Check everyone marked inactive; if they're playing now, flip them back on."""
+    print("🔍 Checking for inactive users to reactivate...")
     
-    print("📦 Step 2: Loading dotenv...")
-    from dotenv import load_dotenv
-    load_dotenv()
-    print("✅ Dotenv loaded")
+    now = datetime.now(timezone.utc)
     
-    print("📦 Step 3: Environment check...")
-    required_vars = ["SUPABASE_URL", "SUPABASE_KEY", "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"]
-    for var in required_vars:
-        value = os.getenv(var)
-        print(f"  {var}: {'Present' if value else 'MISSING'}")
-        if not value:
-            raise ValueError(f"Missing required environment variable: {var}")
-    print("✅ Environment variables OK")
+    # Get inactive users
+    res = (
+        supabase
+        .table("active_listeners")
+        .select("user_id, spotify_refresh_token, is_listening")
+        .eq("is_listening", False)
+        .execute()
+    )
     
-    print("📦 Step 4: Supabase import...")
-    from supabase import create_client
-    print("✅ Supabase imported")
+    inactive_users = res.data or []
+    print(f"🔍 Found {len(inactive_users)} inactive users to check")
     
-    print("📦 Step 5: Supabase client creation...")
-    supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
-    print("✅ Supabase client created")
+    for l in inactive_users:
+        user_id = l["user_id"]
+        token = l["spotify_refresh_token"]
+        
+        print(f"🎵 Checking if {user_id} is now playing...")
+        print(f"🔑 Using token: {token[:30] if token else 'NONE'}...")
+        
+        try:
+            # This will call your PKCE refresh function
+            track_data = get_currently_playing(token)
+            
+            if track_data:
+                print(f"🟢 REACTIVATING {user_id} - found playing: {track_data['song_name']}")
+                supabase.table("active_listeners").update({
+                    "is_listening": True,
+                    "last_checked": now.isoformat()
+                }).eq("user_id", user_id).execute()
+            else:
+                print(f"⚪ {user_id} still not playing")
+                
+        except Exception as e:
+            print(f"❌ Error checking {user_id}: {e}")
+
+def get_active_listeners():
+    res = (
+        supabase
+        .table("active_listeners")
+        .select("user_id, spotify_refresh_token, last_checked")
+        .eq("is_listening", True)
+        .execute()
+    )
+    active_users = res.data or []
+    print(f"📊 Found {len(active_users)} active listeners")
+    return active_users
+
+def mark_inactive_users(listeners, inactivity_minutes=10):
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=inactivity_minutes)
     
-    print("📦 Step 6: Testing Supabase connection...")
-    test_result = supabase.table("active_listeners").select("user_id").limit(1).execute()
-    print(f"✅ Supabase connection works - found {len(test_result.data or [])} records")
+    for l in listeners:
+        lc = l.get("last_checked")
+        if not lc:
+            continue
+            
+        if isinstance(lc, str):
+            lc = datetime.fromisoformat(lc.replace("Z","+00:00"))
+            
+        if lc < cutoff:
+            print(f"🛑 Marking {l['user_id']} as inactive (last checked: {lc})")
+            supabase.table("active_listeners").update({"is_listening": False}) \
+                     .eq("user_id", l["user_id"]).execute()
+
+if __name__ == "__main__":
+    print("🎯 STARTING MAIN LOOP...")
     
-    print("📦 Step 7: Track user behavior import...")
-    from track_user_behavior import get_currently_playing, track_user_behavior
-    print("✅ Track user behavior imported")
-    
-    print("🎯 ALL IMPORTS SUCCESSFUL - Starting main loop...")
-    
-    # If we get here, everything imported fine
     iteration = 0
     while True:
         iteration += 1
-        print(f"💓 Loop iteration {iteration} - {datetime.now()}")
+        print(f"\n{'='*50}")
+        print(f"🔄 CYCLE {iteration} - {datetime.now(timezone.utc).isoformat()}")
+        print(f"{'='*50}")
         
         try:
-            # Your actual logic here
-            res = supabase.table("active_listeners").select("user_id, is_listening").execute()
-            users = res.data or []
-            print(f"📊 Found {len(users)} users in active_listeners")
+            # Step 1: Try to reactivate inactive users
+            reactivate_listeners()
+
+            # Step 2: Get currently active users  
+            listeners = get_active_listeners()
             
-        except Exception as loop_error:
-            print(f"❌ Error in main loop iteration {iteration}: {loop_error}")
+            # Step 3: Mark old users as inactive
+            mark_inactive_users(listeners)
+
+            # Step 4: Track active users (this starts the 30-second tracking loop)
+            for l in listeners:
+                print(f"▶️ Starting tracking for {l['user_id']}")
+                try:
+                    track_user_behavior(l["user_id"], l["spotify_refresh_token"])
+                except Exception as e:
+                    print(f"❌ Error tracking {l['user_id']}: {e}")
+
+            print(f"✅ Cycle {iteration} completed")
+            
+        except Exception as e:
+            print(f"❌ Error in cycle {iteration}: {e}")
             import traceback
             traceback.print_exc()
-        
-        print(f"💤 Sleeping 30 seconds...")
-        time.sleep(30)  # Shorter for testing
-        
-except ImportError as e:
-    print(f"❌ IMPORT ERROR: {e}")
-    print(f"📋 Python path: {sys.path}")
-    import traceback
-    traceback.print_exc()
-    
-except ValueError as e:
-    print(f"❌ ENVIRONMENT ERROR: {e}")
-    
-except Exception as e:
-    print(f"❌ FATAL ERROR: {e}")
-    print(f"📋 Error type: {type(e).__name__}")
-    import traceback
-    traceback.print_exc()
-    
-print("🛑 Script ended")
+
+        # Wait 5 minutes before next cycle
+        print("💤 Sleeping for 5 minutes...")
+        time.sleep(300)
