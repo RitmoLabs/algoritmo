@@ -22,7 +22,7 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 def refresh_spotify_access_token(spotify_refresh_token):
-    """Refresh Spotify access token using PKCE method (no client_secret)"""
+    """Refresh Spotify access token using PKCE method ONLY (no client_secret)"""
     print(f"🔄 Attempting to refresh token...")
     print(f"🔑 Input token: {spotify_refresh_token[:30] if spotify_refresh_token else 'NONE'}...")
     print(f"🔑 CLIENT_ID: {SPOTIFY_CLIENT_ID[:10] if SPOTIFY_CLIENT_ID else 'MISSING'}...")
@@ -33,7 +33,7 @@ def refresh_spotify_access_token(spotify_refresh_token):
     
     url = "https://accounts.spotify.com/api/token"
     
-    # Use EXACTLY the same method that works in your mobile app
+    # Use ONLY PKCE method (no fallback to client_secret)
     print("🔄 Using PKCE token refresh (no client_secret)...")
     data = {
         "grant_type": "refresh_token",
