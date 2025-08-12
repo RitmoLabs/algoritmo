@@ -22,86 +22,44 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 def refresh_spotify_access_token(spotify_refresh_token):
-    """Refresh the Spotify access token using the refresh token."""
+    """Refresh Spotify access token using PKCE method (no client_secret)"""
     print(f"🔄 Attempting to refresh token...")
     print(f"🔑 Input token: {spotify_refresh_token[:30] if spotify_refresh_token else 'NONE'}...")
     print(f"🔑 CLIENT_ID: {SPOTIFY_CLIENT_ID[:10] if SPOTIFY_CLIENT_ID else 'MISSING'}...")
-    print(f"🔑 CLIENT_SECRET: {'Present' if SPOTIFY_CLIENT_SECRET else 'MISSING'}")
     
-    if not spotify_refresh_token or spotify_refresh_token.startswith('MANUAL_'):
-        print("❌ Invalid refresh token format")
+    if not spotify_refresh_token:
+        print("❌ No refresh token provided")
         return None
     
     url = "https://accounts.spotify.com/api/token"
     
-    # Try the OLD METHOD FIRST (which worked for you)
-    print("🔄 Attempting standard token refresh with client_secret...")
-    data_standard = {
+    # Use EXACTLY the same method that works in your mobile app
+    print("🔄 Using PKCE token refresh (no client_secret)...")
+    data = {
         "grant_type": "refresh_token",
         "refresh_token": spotify_refresh_token,
-        "client_id": SPOTIFY_CLIENT_ID,
-        "client_secret": SPOTIFY_CLIENT_SECRET  # ← ADD THIS BACK
+        "client_id": SPOTIFY_CLIENT_ID
+        # NO client_secret - this is the key!
     }
     
-    print(f"📤 Standard Request data: {data_standard}")
+    print(f"📤 Request data: {data}")
     
-    response = requests.post(url, data=data_standard)
+    response = requests.post(url, data=data)
     
-    print(f"📥 Standard Response status: {response.status_code}")
-    print(f"📥 Standard Response: {response.text[:200]}...")
+    print(f"📥 Response status: {response.status_code}")
+    print(f"📥 Response body: {response.text[:200]}...")
     
     if response.status_code == 200:
-        access_token = response.json().get("access_token")
-        print("✅ Successfully refreshed Spotify token (standard flow).")
+        token_data = response.json()
+        access_token = token_data.get("access_token")
+        
+        print("✅ Successfully refreshed Spotify token (PKCE).")
         print(f"🔑 New access token: {access_token[:30] if access_token else 'NONE'}...")
         return access_token
     
-    # If standard method fails, try PKCE (without client_secret)
-    print(f"⚠️ Standard refresh failed ({response.status_code}), trying PKCE...")
-    data_pkce = {
-        "grant_type": "refresh_token",
-        "refresh_token": spotify_refresh_token,
-        "client_id": SPOTIFY_CLIENT_ID,
-    }
-    
-    print(f"📤 PKCE Request data: {data_pkce}")
-    
-    response = requests.post(url, data=data_pkce)
-    
-    print(f"📥 PKCE Response status: {response.status_code}")
-    print(f"📥 PKCE Response: {response.text[:200]}...")
-    
-    if response.status_code == 200:
-        access_token = response.json().get("access_token")
-        print("✅ Successfully refreshed Spotify token (PKCE flow).")
-        print(f"🔑 New access token: {access_token[:30] if access_token else 'NONE'}...")
-        return access_token
-    
-    # If both fail, try Basic Auth method
-    print(f"⚠️ PKCE refresh also failed ({response.status_code}), trying Basic Auth...")
-    auth_header = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
-    headers = {
-        "Authorization": f"Basic {auth_header}",
-        "Content-Type": "application/x-www-form-urlencoded"
-    }
-    data_basic = {
-        "grant_type": "refresh_token",
-        "refresh_token": spotify_refresh_token
-    }
-    
-    response = requests.post(url, headers=headers, data=data_basic)
-    
-    print(f"📥 Basic Auth Response status: {response.status_code}")
-    print(f"📥 Basic Auth Response: {response.text[:200]}...")
-    
-    if response.status_code == 200:
-        access_token = response.json().get("access_token")
-        print("✅ Successfully refreshed Spotify token (Basic Auth).")
-        print(f"🔑 New access token: {access_token[:30] if access_token else 'NONE'}...")
-        return access_token
-    
-    print(f"❌ All refresh methods failed: {response.status_code} - {response.text}")
-    return None
+    else:
+        print(f"❌ Token refresh failed: {response.status_code} - {response.text}")
+        return None
 
 def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
