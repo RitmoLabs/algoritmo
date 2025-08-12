@@ -109,7 +109,47 @@ export default function AuthScreen({ onSignIn }) {
             expires_in: tokens.expires_in,
             scope: tokens.scope
           })
-          
+
+          console.log("🧪 TESTING TOKEN IMMEDIATELY...")
+
+          // Test the refresh token right now, before storing
+          const testRefresh = async (refreshToken, clientId) => {
+            console.log("🔬 Testing refresh token immediately...")
+            
+            const testResponse = await fetch('https://accounts.spotify.com/api/token', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+              },
+              body: new URLSearchParams({
+                grant_type: 'refresh_token',
+                refresh_token: refreshToken,
+                client_id: clientId
+              }).toString()
+            })
+            
+            const testResult = await testResponse.text()
+            console.log("🧪 Immediate refresh test:")
+            console.log("🧪 Status:", testResponse.status)
+            console.log("🧪 Response:", testResult)
+            
+            return testResponse.status === 200
+          }
+
+          // In your token exchange section, after getting tokens:
+          if (tokens.refresh_token) {
+            console.log("🔑 Got refresh token, testing immediately...")
+            
+            const worksNow = await testRefresh(tokens.refresh_token, clientId)
+            
+            if (worksNow) {
+              console.log("✅ Refresh token works immediately!")
+            } else {
+              console.log("❌ Refresh token ALREADY broken!")
+              // This would tell us if the token is broken from the start
+            }
+          }
+                  
           if (!tokens.access_token) {
             throw new Error('No access token received from Spotify')
           }
