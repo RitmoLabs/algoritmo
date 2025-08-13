@@ -179,7 +179,7 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
         .select("location_category, weather_category, time_of_day_category, day_of_week_category") \
         .eq("user_id", user_id) \
         .lte("timestamp", stored_timestamp) \
-        .order("timestamp", {"ascending": False}) \
+        .order("timestamp", desc=True) \
         .limit(1) \
         .execute()
     
