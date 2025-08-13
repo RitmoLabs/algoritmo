@@ -22,28 +22,15 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 def refresh_spotify_access_token(spotify_refresh_token):
-    """Refresh Spotify access token using client credentials directly"""
-    print(f"🔄 Attempting to refresh token...")
-    print(f"🔑 Input token: {spotify_refresh_token[:10]}...")
-    
-    if not spotify_refresh_token:
-        print("❌ No refresh token provided")
-        return None
-    
     url = "https://accounts.spotify.com/api/token"
-    
-    # Skip PKCE, go straight to client credentials since that's what works
-    auth_header = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
-    headers = {
-        "Authorization": f"Basic {auth_header}",
-        "Content-Type": "application/x-www-form-urlencoded"
-    }
     data = {
         "grant_type": "refresh_token",
-        "refresh_token": spotify_refresh_token
+        "refresh_token": spotify_refresh_token,
+        "client_id": SPOTIFY_CLIENT_ID,
+        "client_secret": SPOTIFY_CLIENT_SECRET
     }
     
-    response = requests.post(url, headers=headers, data=data)
+    response = requests.post(url, data=data)
     
     if response.status_code == 200:
         access_token = response.json().get("access_token")
