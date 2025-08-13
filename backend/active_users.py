@@ -1,41 +1,85 @@
-print("SCRIPT STARTING")
+# backend/active_users.py - REVISED FOR SCALABILITY
 
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 from supabase import create_client
 from track_user_behavior import get_currently_playing, track_user_behavior
+from multiprocessing import Process, active_children
 
-print("IMPORTS DONE")
+print("🚀 SCRIPT STARTING: Active User Tracking Manager")
 
 load_dotenv()
 supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
 
-print("SUPABASE CLIENT CREATED")
+# Store running processes to avoid starting duplicates
+running_processes = {}
 
 def reactivate_listeners():
-    print("🔍 Checking for inactive users...")
-    now = datetime.now(timezone.utc)
-    res = supabase.table("active_listeners").select("user_id, spotify_refresh_token").eq("is_listening", False).execute()
-    print(f"🔍 Found {len(res.data or [])} inactive users")
-    
-    for l in res.data or []:
-        print(f"🎵 Testing {l['user_id'][:8]}...")
-        track_data = get_currently_playing(l["spotify_refresh_token"])
-        if track_data:
-            print(f"🟢 Reactivating {l['user_id']}")
-            supabase.table("active_listeners").update({
-                "is_listening": True,
-                "last_checked": now.isoformat()
-            }).eq("user_id", l["user_id"]).execute()
+    """Finds inactive users who have started playing music and marks them as active."""
+    print("🔍 Checking for users to reactivate...")
+    try:
+        res = supabase.table("active_listeners").select("user_id, spotify_refresh_token").eq("is_listening", False).execute()
+        
+        for listener in res.data or []:
+            user_id = listener['user_id']
+            # Only check if we are not already tracking this user
+            if user_id not in running_processes:
+                print(f"   - Testing inactive user {user_id[:8]}...")
+                track_data = get_currently_playing(listener["spotify_refresh_token"])
+                if track_data:
+                    print(f"🟢 Reactivating {user_id} and preparing to track.")
+                    supabase.table("active_listeners").update({
+                        "is_listening": True,
+                        "last_checked": datetime.now(timezone.utc).isoformat()
+                    }).eq("user_id", user_id).execute()
+    except Exception as e:
+        print(f"❌ Error during reactivation check: {e}")
 
-print("FUNCTIONS DEFINED")
+
+def manage_tracking_processes():
+    """Manages the main loop to start and stop tracking for users."""
+    global running_processes
+    
+    while True:
+        print("\n--- MANAGER: Starting new management cycle ---")
+        
+        # 1. Clean up finished processes
+        finished_procs = {pid for pid, p in running_processes.items() if not p.is_alive()}
+        for pid in finished_procs:
+            print(f"🧹 Cleaning up finished process for user {pid[:8]}")
+            del running_processes[pid]
+            
+        # 2. Reactivate any users who started listening
+        reactivate_listeners()
+        
+        # 3. Get all users who should be actively tracked
+        try:
+            print("🎧 Fetching all active listeners from database...")
+            active_res = supabase.table("active_listeners").select("user_id, spotify_refresh_token").eq("is_listening", True).execute()
+            active_users = active_res.data or []
+            print(f"Found {len(active_users)} users marked as active.")
+
+            # 4. Start tracking for any active user not already being tracked
+            for user in active_users:
+                user_id = user['user_id']
+                if user_id not in running_processes:
+                    print(f"▶️ Starting tracking process for new active user: {user_id[:8]}")
+                    process = Process(target=track_user_behavior, args=(user_id, user['spotify_refresh_token']))
+                    process.start()
+                    running_processes[user_id] = process
+                else:
+                    print(f"   - Tracking for {user_id[:8]} is already running.")
+
+            print(f"📊 Current tracking process count: {len(running_processes)}")
+            
+        except Exception as e:
+            print(f"❌ Error in main management loop: {e}")
+        
+        # 5. Wait before the next management cycle
+        print("--- MANAGER: Cycle complete. Waiting 60 seconds... ---")
+        time.sleep(60)
 
 if __name__ == "__main__":
-    print("🚀 MAIN STARTING...")
-    
-    # Run one test cycle
-    reactivate_listeners()
-    
-    print("🎯 ONE CYCLE COMPLETE - STOPPING HERE FOR NOW")
+    manage_tracking_processes()
