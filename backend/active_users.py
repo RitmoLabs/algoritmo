@@ -1,41 +1,41 @@
 print("SCRIPT STARTING")
 
-try:
-    import os
-    print("✅ os imported")
-except Exception as e:
-    print(f"❌ os failed: {e}")
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from dotenv import load_dotenv
+from supabase import create_client
+from track_user_behavior import get_currently_playing, track_user_behavior
 
-try:
-    import requests
-    print("✅ requests imported")
-except Exception as e:
-    print(f"❌ requests failed: {e}")
+print("IMPORTS DONE")
 
-try:
-    from dotenv import load_dotenv
-    print("✅ dotenv imported")
-except Exception as e:
-    print(f"❌ dotenv failed: {e}")
+load_dotenv()
+supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
 
-try:
-    from supabase import create_client
-    print("✅ supabase imported")
-except Exception as e:
-    print(f"❌ supabase failed: {e}")
+print("SUPABASE CLIENT CREATED")
 
-print("ABOUT TO IMPORT track_user_behavior")
+def reactivate_listeners():
+    print("🔍 Checking for inactive users...")
+    now = datetime.now(timezone.utc)
+    res = supabase.table("active_listeners").select("user_id, spotify_refresh_token").eq("is_listening", False).execute()
+    print(f"🔍 Found {len(res.data or [])} inactive users")
+    
+    for l in res.data or []:
+        print(f"🎵 Testing {l['user_id'][:8]}...")
+        track_data = get_currently_playing(l["spotify_refresh_token"])
+        if track_data:
+            print(f"🟢 Reactivating {l['user_id']}")
+            supabase.table("active_listeners").update({
+                "is_listening": True,
+                "last_checked": now.isoformat()
+            }).eq("user_id", l["user_id"]).execute()
 
-try:
-    from track_user_behavior import get_currently_playing
-    print("✅ get_currently_playing imported")
-except Exception as e:
-    print(f"❌ get_currently_playing failed: {e}")
+print("FUNCTIONS DEFINED")
 
-try:
-    from track_user_behavior import track_user_behavior
-    print("✅ track_user_behavior imported")
-except Exception as e:
-    print(f"❌ track_user_behavior failed: {e}")
-
-print("ALL IMPORTS DONE")
+if __name__ == "__main__":
+    print("🚀 MAIN STARTING...")
+    
+    # Run one test cycle
+    reactivate_listeners()
+    
+    print("🎯 ONE CYCLE COMPLETE - STOPPING HERE FOR NOW")
