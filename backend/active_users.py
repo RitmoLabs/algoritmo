@@ -1,4 +1,4 @@
-# active_users.py - FINAL FIXED VERSION
+# active_users.py - CLEAN VERSION WITHOUT ANNOYING LOGS
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -63,34 +63,23 @@ def mark_inactive_users(listeners, inactivity_minutes=10):
                      .eq("user_id", l["user_id"]).execute()
 
 
-# CRITICAL FIX: __name__ not **name**
 if __name__ == "__main__":
-    print("🚀 ACTIVE_USERS.PY STARTING...")
-    print("=" * 50)
-    
-    cycle_count = 0
+    print("🚀 Starting active_users.py...")
     
     while True:
         try:
-            cycle_count += 1
-            print(f"\n⏰ CYCLE #{cycle_count} - {datetime.now(timezone.utc).isoformat()}")
-            print("-" * 40)
-            
             # Step 1: Reactivate any inactive users who are now playing
-            print("🔄 Step 1: Checking inactive users...")
             reactivate_listeners()
 
             # Step 2: Get currently active listeners
-            print("🔄 Step 2: Getting active listeners...")
             listeners = get_active_listeners()
-            print(f"👥 Found {len(listeners)} active listeners")
+            if listeners:
+                print(f"👥 Found {len(listeners)} active listeners")
 
             # Step 3: Mark long-inactive users as inactive
-            print("🔄 Step 3: Checking for timeouts...")
             mark_inactive_users(listeners)
 
             # Step 4: Track behavior for each active user
-            print("🔄 Step 4: Tracking user behavior...")
             for l in listeners:
                 print(f"▶️ Tracking behavior for {l['user_id']}")
                 print(f"🔑 Token: {l['spotify_refresh_token'][:15]}...")
@@ -99,10 +88,6 @@ if __name__ == "__main__":
                 except Exception as e:
                     print(f"❌ Error tracking {l['user_id']}: {e}")
 
-            print(f"✅ Cycle #{cycle_count} complete")
-            print("💤 Sleeping for 5 minutes...")
-            print("=" * 50)
-            
             # Wait 5 minutes before the next cycle
             time.sleep(300)
             
