@@ -1,4 +1,6 @@
 # active_users.py - CLEAN VERSION WITHOUT ANNOYING LOGS
+print("SCRIPT IS STARTING")
+
 import os
 import time
 from datetime import datetime, timedelta, timezone
