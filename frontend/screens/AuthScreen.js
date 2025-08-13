@@ -116,37 +116,16 @@ export default function AuthScreen({ onSignIn }) {
             throw new Error('No access token received from Spotify')
           }
           
-          // CRITICAL: If no refresh token, warn but continue
           if (!tokens.refresh_token) {
             console.warn("⚠️ WARNING: No refresh token received! This might be because:")
             console.warn("  1. User didn't approve all scopes")
             console.warn("  2. User has already authorized the app before")
             console.warn("  3. PKCE flow issue")
-            
-            // Try to get it with client credentials as fallback
-            if (clientSecret) {
-              console.log("🔄 Attempting to get refresh token with client credentials...")
-              const clientTokenResponse = await fetch('https://accounts.spotify.com/api/token', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/x-www-form-urlencoded',
-                  'Authorization': 'Basic ' + btoa(`${clientId}:${clientSecret}`)
-                },
-                body: new URLSearchParams({
-                  grant_type: 'authorization_code',
-                  code: response.params.code,
-                  redirect_uri: redirectUri,
-                }).toString()
-              })
-              
-              if (clientTokenResponse.ok) {
-                const clientTokens = await clientTokenResponse.json()
-                if (clientTokens.refresh_token) {
-                  tokens.refresh_token = clientTokens.refresh_token
-                  console.log("✅ Got refresh token from client credentials flow!")
-                }
-              }
-            }
+            Alert.alert(
+              'Spotify Connection Issue',
+              'Spotify did not provide a refresh token. You may need to disconnect and reconnect your Spotify account in Settings.',
+              [{ text: 'OK' }]
+            )
           }
           
           // Step 2: Get Spotify user profile
@@ -162,8 +141,7 @@ export default function AuthScreen({ onSignIn }) {
             email: profile.email,
             display_name: profile.display_name
           })
-
-          // *** MINIMAL CHANGE: Add timezone detection right after profile ***
+          
           const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
           console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
           
@@ -171,7 +149,6 @@ export default function AuthScreen({ onSignIn }) {
           let user = null
           let session = null
           
-          // Check if user exists
           const { data: existingUsers } = await supabase
             .from('users')
             .select('id')
@@ -180,7 +157,6 @@ export default function AuthScreen({ onSignIn }) {
           const userExists = existingUsers && existingUsers.length > 0
           
           if (userExists) {
-            // User exists, sign them in
             console.log("👤 Existing user found, signing in...")
             const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
               email: profile.email,
@@ -189,15 +165,12 @@ export default function AuthScreen({ onSignIn }) {
             
             if (signInError) {
               console.warn("⚠️ Sign in failed, trying alternate password...")
-              // Try with just ID
               const { data: altSignInData, error: altSignInError } = await supabase.auth.signInWithPassword({
                 email: profile.email,
                 password: `spotify_${profile.id}_temp`,
               })
               
-              if (altSignInError) {
-                throw altSignInError
-              }
+              if (altSignInError) throw altSignInError
               
               user = altSignInData?.user
               session = altSignInData?.session
@@ -206,22 +179,17 @@ export default function AuthScreen({ onSignIn }) {
               session = signInData?.session
             }
             
-            // Update tokens in user metadata
             if (user && tokens.refresh_token) {
               const { error: updateError } = await supabase.auth.updateUser({
                 data: {
                   spotify_access_token: tokens.access_token,
                   spotify_refresh_token: tokens.refresh_token,
-                  spotify_id: profile.id,
-                  full_name: profile.display_name,
                 }
               })
-              
               if (updateError) console.warn("⚠️ Failed to update user metadata:", updateError)
             }
             
           } else {
-            // New user, create account
             console.log("👤 Creating new user...")
             const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
               email: profile.email,
@@ -233,14 +201,12 @@ export default function AuthScreen({ onSignIn }) {
                   avatar_url: profile.images?.[0]?.url,
                   spotify_access_token: tokens.access_token,
                   spotify_refresh_token: tokens.refresh_token || 'PENDING_REFRESH_TOKEN',
-                  timezone: deviceTimezone  // *** ADD TIMEZONE HERE ***
                 }
               }
             })
             
             if (signUpError) throw signUpError
             
-            // Auto-confirm and sign in
             const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
               email: profile.email,
               password: `spotify_${profile.id}_${profile.email}`,
@@ -250,33 +216,14 @@ export default function AuthScreen({ onSignIn }) {
             
             user = signInData?.user
             session = signInData?.session
-
-            // *** CREATE USERS TABLE RECORD WITH TIMEZONE (NOW user IS DEFINED) ***
-            const { error: userTableError } = await supabase
-              .from('users')
-              .upsert({
-                id: user.id,
-                timezone: deviceTimezone
-              }, {
-                onConflict: 'id'
-              })
-
-            if (userTableError) {
-              console.warn("⚠️ Failed to set user timezone:", userTableError)
-            } else {
-              console.log(`✅ New user timezone set to ${deviceTimezone}`)
-            }
           }
           
-          // Step 4: CRITICAL - Store the refresh token in active_listeners
           if (user) {
-            // Use the refresh token if we have it, otherwise store a placeholder
+            // Step 4: CRITICAL - Store the refresh token in active_listeners
             const refreshTokenToStore = tokens.refresh_token || `MANUAL_${profile.id}_${Date.now()}`
             
             console.log("💾 Storing refresh token in active_listeners...")
-            console.log("🔑 Token to store:", refreshTokenToStore.substring(0, 20) + '...')
-            
-            const { data: listenerData, error: listenerError } = await supabase
+            const { error: listenerError } = await supabase
               .from('active_listeners')
               .upsert({
                 user_id: user.id,
@@ -295,62 +242,25 @@ export default function AuthScreen({ onSignIn }) {
                 [{ text: 'OK' }]
               )
             } else {
-              console.log("✅ Refresh token stored successfully:", listenerData)
-              
-              // Verify it was stored
-              const { data: verifyData } = await supabase
-                .from('active_listeners')
-                .select('spotify_refresh_token')
-                .eq('user_id', user.id)
-                .single()
-              
-              console.log("🔍 Verification - Token in DB:", verifyData?.spotify_refresh_token?.substring(0, 20) + '...')
+              console.log("✅ Refresh token stored successfully in active_listeners.")
             }
             
-            // If we didn't get a refresh token, alert the user
-            if (!tokens.refresh_token) {
-              Alert.alert(
-                'Spotify Connection Issue',
-                'Spotify did not provide a refresh token. You may need to disconnect and reconnect your Spotify account in Settings.',
-                [{ text: 'OK' }]
-              )
-            }
-          }
-          
-          // Step 5: Onboard and sign in
-          if (user) {
-            // Pass the actual tokens to onboarding
-            const userWithToken = {
+            // Step 5: Onboard user (to set timezone etc.) and sign in
+            const userWithOnboardingData = {
               ...user,
               user_metadata: {
                 ...user.user_metadata,
-                spotify_refresh_token: tokens.refresh_token || refreshTokenToStore,
+                spotify_refresh_token: tokens.refresh_token,
                 spotify_access_token: tokens.access_token,
-                timezone: deviceTimezone  // *** PASS TIMEZONE TO ONBOARDING ***
+                timezone: deviceTimezone
               }
             }
             
             try {
-              await onboardNewUser(userWithToken)
+              await onboardNewUser(userWithOnboardingData)
               console.log("✅ User onboarded successfully")
             } catch (onboardError) {
               console.error("⚠️ Onboarding error (non-fatal):", onboardError)
-            }
-
-            // *** ADD USERS TABLE UPSERT AT THE VERY END ***
-            const { error: finalUserTableError } = await supabase
-              .from('users')
-              .upsert({
-                id: user.id,
-                timezone: deviceTimezone
-              }, {
-                onConflict: 'id'
-              })
-
-            if (finalUserTableError) {
-              console.warn("⚠️ Failed to set user timezone:", finalUserTableError)
-            } else {
-              console.log(`✅ User timezone set to ${deviceTimezone}`)
             }
             
             onSignIn(user)
