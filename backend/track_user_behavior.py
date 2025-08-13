@@ -22,10 +22,9 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 def refresh_spotify_access_token(spotify_refresh_token):
-    """Refresh Spotify access token - EXACTLY like utils.py for consistency"""
+    """Refresh Spotify access token using client credentials directly"""
     print(f"🔄 Attempting to refresh token...")
     print(f"🔑 Input token: {spotify_refresh_token[:10]}...")
-    print(f"🔑 CLIENT_ID: {SPOTIFY_CLIENT_ID[:10]}...")
     
     if not spotify_refresh_token:
         print("❌ No refresh token provided")
@@ -33,70 +32,26 @@ def refresh_spotify_access_token(spotify_refresh_token):
     
     url = "https://accounts.spotify.com/api/token"
     
-    # Try PKCE flow first (for OAuth tokens from mobile app)
-    print("🔄 Using PKCE token refresh...")
-    data_pkce = {
+    # Skip PKCE, go straight to client credentials since that's what works
+    auth_header = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
+    headers = {
+        "Authorization": f"Basic {auth_header}",
+        "Content-Type": "application/x-www-form-urlencoded"
+    }
+    data = {
         "grant_type": "refresh_token",
-        "refresh_token": spotify_refresh_token,
-        "client_id": SPOTIFY_CLIENT_ID,
+        "refresh_token": spotify_refresh_token
     }
     
-    print(f"📤 PKCE Request data: {data_pkce}")
-    response = requests.post(url, data=data_pkce)
-    print(f"📥 PKCE Response status: {response.status_code}")
-    print(f"📥 PKCE Response body: {response.text[:200]}...")
+    response = requests.post(url, headers=headers, data=data)
     
     if response.status_code == 200:
-        token_data = response.json()
-        access_token = token_data.get("access_token")
-        new_refresh_token = token_data.get("refresh_token")
-        
-        # CRITICAL: DO NOT UPDATE THE STORED REFRESH TOKEN
-        if new_refresh_token and new_refresh_token != spotify_refresh_token:
-            print(f"🔄 Spotify returned new refresh token: {new_refresh_token[:10]}...")
-            print("⚠️ IGNORING new refresh token to prevent rotation issues")
-        
-        print("✅ Successfully refreshed Spotify token (PKCE).")
+        access_token = response.json().get("access_token")
+        print("✅ Successfully refreshed Spotify token.")
         return access_token
     else:
-        print(f"⚠️ PKCE refresh failed ({response.status_code}), trying client credentials...")
-        
-        # Only try client credentials if we have a secret AND the token might be a dev token
-        if not SPOTIFY_CLIENT_SECRET:
-            print("❌ No client secret available for fallback")
-            return None
-            
-        # Fall back to client credentials flow (for developer tokens)
-        auth_header = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
-        headers = {
-            "Authorization": f"Basic {auth_header}",
-            "Content-Type": "application/x-www-form-urlencoded"
-        }
-        data_creds = {
-            "grant_type": "refresh_token",
-            "refresh_token": spotify_refresh_token
-        }
-        
-        print(f"📤 Client Creds Request data: {data_creds}")
-        response = requests.post(url, headers=headers, data=data_creds)
-        print(f"📥 Client Creds Response status: {response.status_code}")
-        print(f"📥 Client Creds Response body: {response.text[:200]}...")
-        
-        if response.status_code == 200:
-            token_data = response.json()
-            access_token = token_data.get("access_token")
-            new_refresh_token = token_data.get("refresh_token")
-            
-            # CRITICAL: DO NOT UPDATE THE STORED REFRESH TOKEN HERE EITHER
-            if new_refresh_token and new_refresh_token != spotify_refresh_token:
-                print(f"🔄 Client creds returned new refresh token: {new_refresh_token[:10]}...")
-                print("⚠️ IGNORING new refresh token to prevent rotation issues")
-            
-            print("✅ Successfully refreshed Spotify token (client credentials).")
-            return access_token
-        else:
-            print(f"❌ Both refresh methods failed: {response.status_code} - {response.text}")
-            return None
+        print(f"❌ Token refresh failed: {response.status_code} - {response.text}")
+        return None
 
 def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
