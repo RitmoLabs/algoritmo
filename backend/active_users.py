@@ -1,4 +1,4 @@
-# active_users.py - FIXED SYNTAX
+# active_users.py - EXACT WORKING VERSION
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -29,7 +29,6 @@ def reactivate_listeners():
                 "last_checked": now.isoformat()
             }).eq("user_id", l["user_id"]).execute()
 
-
 def get_active_listeners():
     res = (
         supabase
@@ -39,7 +38,6 @@ def get_active_listeners():
         .execute()
     )
     return res.data or []
-
 
 def mark_inactive_users(listeners, inactivity_minutes=10):
     now = datetime.now(timezone.utc)
@@ -55,10 +53,7 @@ def mark_inactive_users(listeners, inactivity_minutes=10):
             supabase.table("active_listeners").update({"is_listening": False}) \
                      .eq("user_id", l["user_id"]).execute()
 
-
-if __name__ == "__main__":  # <-- FIXED: __name__ not **name**
-    print("🚀 Starting active_users.py...")
-    
+if __name__ == "__main__":
     while True:
         # flip any new plays on
         reactivate_listeners()
