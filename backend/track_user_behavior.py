@@ -1,4 +1,4 @@
-# track_user_behavior.py
+# track_user_behavior.py - FINAL FIX
 import requests
 import os
 import json
@@ -22,10 +22,10 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 def refresh_spotify_access_token(spotify_refresh_token):
-    """Refresh Spotify access token using PKCE method ONLY (no client_secret)"""
+    """Refresh Spotify access token - EXACTLY like utils.py for consistency"""
     print(f"🔄 Attempting to refresh token...")
-    print(f"🔑 Input token: {spotify_refresh_token[:30] if spotify_refresh_token else 'NONE'}...")
-    print(f"🔑 CLIENT_ID: {SPOTIFY_CLIENT_ID[:10] if SPOTIFY_CLIENT_ID else 'MISSING'}...")
+    print(f"🔑 Input token: {spotify_refresh_token[:10]}...")
+    print(f"🔑 CLIENT_ID: {SPOTIFY_CLIENT_ID[:10]}...")
     
     if not spotify_refresh_token:
         print("❌ No refresh token provided")
@@ -33,37 +33,74 @@ def refresh_spotify_access_token(spotify_refresh_token):
     
     url = "https://accounts.spotify.com/api/token"
     
-    # Use ONLY PKCE method (no fallback to client_secret)
-    print("🔄 Using PKCE token refresh (no client_secret)...")
-    data = {
+    # Try PKCE flow first (for OAuth tokens from mobile app)
+    print("🔄 Using PKCE token refresh...")
+    data_pkce = {
         "grant_type": "refresh_token",
         "refresh_token": spotify_refresh_token,
-        "client_id": SPOTIFY_CLIENT_ID
-        # NO client_secret - this is the key!
+        "client_id": SPOTIFY_CLIENT_ID,
     }
     
-    print(f"📤 Request data: {data}")
-    
-    response = requests.post(url, data=data)
-    
-    print(f"📥 Response status: {response.status_code}")
-    print(f"📥 Response body: {response.text[:200]}...")
+    print(f"📤 PKCE Request data: {data_pkce}")
+    response = requests.post(url, data=data_pkce)
+    print(f"📥 PKCE Response status: {response.status_code}")
+    print(f"📥 PKCE Response body: {response.text[:200]}...")
     
     if response.status_code == 200:
         token_data = response.json()
         access_token = token_data.get("access_token")
+        new_refresh_token = token_data.get("refresh_token")
+        
+        # CRITICAL: DO NOT UPDATE THE STORED REFRESH TOKEN
+        if new_refresh_token and new_refresh_token != spotify_refresh_token:
+            print(f"🔄 Spotify returned new refresh token: {new_refresh_token[:10]}...")
+            print("⚠️ IGNORING new refresh token to prevent rotation issues")
         
         print("✅ Successfully refreshed Spotify token (PKCE).")
-        print(f"🔑 New access token: {access_token[:30] if access_token else 'NONE'}...")
         return access_token
-    
     else:
-        print(f"❌ Token refresh failed: {response.status_code} - {response.text}")
-        return None
+        print(f"⚠️ PKCE refresh failed ({response.status_code}), trying client credentials...")
+        
+        # Only try client credentials if we have a secret AND the token might be a dev token
+        if not SPOTIFY_CLIENT_SECRET:
+            print("❌ No client secret available for fallback")
+            return None
+            
+        # Fall back to client credentials flow (for developer tokens)
+        auth_header = base64.b64encode(f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}".encode()).decode()
+        headers = {
+            "Authorization": f"Basic {auth_header}",
+            "Content-Type": "application/x-www-form-urlencoded"
+        }
+        data_creds = {
+            "grant_type": "refresh_token",
+            "refresh_token": spotify_refresh_token
+        }
+        
+        print(f"📤 Client Creds Request data: {data_creds}")
+        response = requests.post(url, headers=headers, data=data_creds)
+        print(f"📥 Client Creds Response status: {response.status_code}")
+        print(f"📥 Client Creds Response body: {response.text[:200]}...")
+        
+        if response.status_code == 200:
+            token_data = response.json()
+            access_token = token_data.get("access_token")
+            new_refresh_token = token_data.get("refresh_token")
+            
+            # CRITICAL: DO NOT UPDATE THE STORED REFRESH TOKEN HERE EITHER
+            if new_refresh_token and new_refresh_token != spotify_refresh_token:
+                print(f"🔄 Client creds returned new refresh token: {new_refresh_token[:10]}...")
+                print("⚠️ IGNORING new refresh token to prevent rotation issues")
+            
+            print("✅ Successfully refreshed Spotify token (client credentials).")
+            return access_token
+        else:
+            print(f"❌ Both refresh methods failed: {response.status_code} - {response.text}")
+            return None
 
 def get_currently_playing(spotify_refresh_token):
     """Fetch the currently playing track from the Spotify API."""
-    print(f"🎵 Getting currently playing for token: {spotify_refresh_token[:30] if spotify_refresh_token else 'NONE'}...")
+    print(f"🎵 Getting currently playing for token: {spotify_refresh_token[:10]}...")
     
     # Get a fresh token for THIS specific user
     access_token = refresh_spotify_access_token(spotify_refresh_token)
@@ -76,7 +113,6 @@ def get_currently_playing(spotify_refresh_token):
     print(f"🔑 Using access token: {access_token[:30]}...")
     
     response = requests.get(SPOTIFY_CURRENTLY_PLAYING_URL, headers=headers)
-    
     print(f"📥 Spotify API response status: {response.status_code}")
 
     if response.status_code == 401:
@@ -99,7 +135,7 @@ def get_currently_playing(spotify_refresh_token):
             print(f"📊 Playback data: is_playing={data.get('is_playing')}, item={data.get('item', {}).get('name', 'NONE')}")
             
             if data.get("is_playing") and data.get("item"):
-                return {
+                track_info = {
                     "song_id": data["item"]["id"],
                     "song_name": data["item"]["name"],
                     "artist": ", ".join([a["name"] for a in data["item"]["artists"]]),
@@ -108,6 +144,8 @@ def get_currently_playing(spotify_refresh_token):
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                     "is_playing": data["is_playing"]
                 }
+                print(f"🎵 Found playing: {track_info['song_name']} by {track_info['artist']}")
+                return track_info
             else:
                 print("⏸️ Player paused or no item")
                 return None
@@ -122,8 +160,7 @@ def get_currently_playing(spotify_refresh_token):
 
 
 def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
-    """Insert a new song into Supabase if it doesn't already exist.
-    Also fetches and adds context from user_locations (replacing trigger functionality)."""
+    """Insert a new song into Supabase if it doesn't already exist."""
     print(f"🔍 Checking if {song_name} exists at {stored_timestamp}...")
     
     existing_entry = supabase_client.table("spotify_listening_history") \
@@ -137,7 +174,7 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
         print(f"⏭️ Skipping {song_name}, already exists.")
         return
     
-    # NEW: Get the most recent location context for this user (replacing trigger logic)
+    # Get the most recent location context for this user
     location_context = supabase_client.table("user_locations") \
         .select("location_category, weather_category, time_of_day_category, day_of_week_category") \
         .eq("user_id", user_id) \
@@ -172,7 +209,7 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
             "replayed": None,
             "duration_listened": None,
             "played": None,
-            **context_data  # Add context fields from user_locations
+            **context_data
         }).execute()
         
         if response.data:
@@ -184,8 +221,7 @@ def insert_song(user_id, song_id, song_name, artist, stored_timestamp):
 
 
 def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress_ms, duration_ms, total_listened, replay_detected=False):
-    """Finalize and update the previous song's session before switching to a new one.
-    Also inserts into songs table if played (replacing trigger functionality)."""
+    """Finalize and update the previous song's session."""
     listened_percentage = (progress_ms / duration_ms) * 100 if duration_ms else 0
     skipped = listened_percentage < 50
     replayed = replay_detected or (total_listened > duration_ms)
@@ -207,11 +243,10 @@ def update_previous_song(user_id, song_id, song_name, stored_timestamp, progress
         if response.data:
             print(f"✅ Finalized {song_name}")
             
-            # NEW: If played, insert into songs table (replacing trigger logic)
+            # If played, insert into songs table
             if played:
                 print(f"🎵 Song was played, inserting into songs table")
                 try:
-                    # Get the artist from the response data
                     artist_name = response.data[0].get("artist", "Unknown") if response.data else "Unknown"
                     
                     songs_response = supabase_client.table("songs").upsert({
@@ -280,11 +315,13 @@ def track_user_behavior(user_id, spotify_refresh_token):
                     }).eq("user_id", user_id).execute()
                     break
             
+            print(f"🎵 About to check currently playing...")
             # Get currently playing track
             track_data = get_currently_playing(spotify_refresh_token)
             
             if track_data:
                 consecutive_failures = 0  # Reset failure counter on success
+                print(f"🎵 Found track: {track_data['song_name']}")
                 
                 # Update last_checked timestamp
                 supabase_client.table("active_listeners").update({
@@ -324,6 +361,7 @@ def track_user_behavior(user_id, spotify_refresh_token):
                 total_listened += 30000
                 
                 # Insert or update the song
+                print(f"🎵 About to insert song: {name}")
                 insert_song(user_id, sid, name, artist, previous_timestamp)
                 
                 # Update previous state
@@ -348,6 +386,7 @@ def track_user_behavior(user_id, spotify_refresh_token):
             consecutive_failures += 1
         
         # Wait 30 seconds before next check
+        print(f"💤 Waiting 30 seconds before next check...")
         time.sleep(30)
     
     # Final update if we have a previous song
