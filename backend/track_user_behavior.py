@@ -7,6 +7,7 @@ import base64
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 from supabase import create_client
+import base64
 
 # Load environment variables
 load_dotenv()
