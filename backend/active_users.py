@@ -6,7 +6,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from supabase import create_client
-from track_user_behavior import get_currently_playing, track_user_behavior
+print("BEFORE IMPORT")
+try:
+    from track_user_behavior import get_currently_playing, track_user_behavior
+    print("IMPORT SUCCESS")
+except Exception as e:
+    print(f"IMPORT FAILED: {e}")
 
 load_dotenv()
 supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
