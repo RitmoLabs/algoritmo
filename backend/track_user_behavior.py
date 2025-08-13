@@ -22,6 +22,11 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 def refresh_spotify_access_token(spotify_refresh_token):
+    print(f"🔄 Attempting to refresh token...")
+    print(f"🔑 Input token: {spotify_refresh_token[:10]}...")
+    print(f"🔑 Client ID: {SPOTIFY_CLIENT_ID[:10]}...")
+    print(f"🔑 Client Secret: {'Present' if SPOTIFY_CLIENT_SECRET else 'Missing'}")
+    
     url = "https://accounts.spotify.com/api/token"
     data = {
         "grant_type": "refresh_token",
@@ -30,7 +35,12 @@ def refresh_spotify_access_token(spotify_refresh_token):
         "client_secret": SPOTIFY_CLIENT_SECRET
     }
     
+    print(f"🌐 Request data: {list(data.keys())}")
+    
     response = requests.post(url, data=data)
+    
+    print(f"📥 Response status: {response.status_code}")
+    print(f"📥 Response text: {response.text}")
     
     if response.status_code == 200:
         access_token = response.json().get("access_token")
