@@ -234,34 +234,21 @@ class LocationService {
       const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
       const dayOfWeekName = dayNames[dayOfWeek]
       
-      // WEATHER CATEGORIZATION - Mist should be gloomy!
-      let weatherCategory
-      
-      // Check temperature first
+      // WEATHER CATEGORIZATION
+      let weatherCategory = 'nice'; // Default to nice
+      const weatherLower = (weather || '').toLowerCase();
+
       if (temperature < 10) {
-        weatherCategory = 'cold'
-      } 
-      // Check for gloomy conditions (make this check case-insensitive)
-      else if (weather && weather.toLowerCase) {
-        const weatherLower = weather.toLowerCase()
-        const gloomyConditions = ['rain', 'drizzle', 'thunderstorm', 'thunder', 'storm',
-                                  'showers', 'fog', 'mist', 'haze', 'overcast']
+        weatherCategory = 'cold';
+      } else {
+        const gloomyConditions = [
+          'rain', 'drizzle', 'thunderstorm', 'thunder', 
+          'storm', 'showers', 'fog', 'mist', 'haze', 'overcast'
+        ];
         
         if (gloomyConditions.some(condition => weatherLower.includes(condition))) {
-          weatherCategory = 'gloomy'
+          weatherCategory = 'gloomy';
         }
-        // Only mark as nice if it's actually nice weather
-        else if (['sunny', 'clear', 'partly cloudy', 'cloudy'].some(condition => weatherLower.includes(condition))) {
-          weatherCategory = 'nice'
-        }
-        // Default to gloomy for unknown weather
-        else {
-          weatherCategory = 'gloomy'
-        }
-      }
-      // If weather was null/undefined, default to nice
-      else {
-        weatherCategory = 'nice'
       }
       
       console.log(`🌤️ Weather: ${weather}, Temp: ${temperature}°C, Category: ${weatherCategory}`)
