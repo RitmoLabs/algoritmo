@@ -146,7 +146,7 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
             "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0, "nice_weight": 0.0, "gloomy_weight": 0.0,
             "cold_weight": 0.0, "home_weight": 0.0, "gym_weight": 0.0, "commute_weight": 0.0,
             "morning_weight": 0.0, "afternoon_weight": 0.0, "night_weight": 0.0, "work_weight": 0.0,
-            "school_weight": 0.0, "library_weight": 0.0, "other_weight": 0.0
+            "school_weight": 0.0, "cafe_weight": 0.0, "library_weight": 0.0, "other_weight": 0.0
         } for row in new_rows]
         
         if song_entries:
@@ -321,7 +321,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
             "nice_weight": 0.0, "gloomy_weight": 0.0, "cold_weight": 0.0,
             "home_weight": 0.0, "gym_weight": 0.0, "commute_weight": 0.0,
             "morning_weight": 0.0, "afternoon_weight": 0.0, "night_weight": 0.0,
-            "work_weight": 0.0, "school_weight": 0.0, "library_weight": 0.0,
+            "work_weight": 0.0, "school_weight": 0.0, "cafe_weight": 0.0, "library_weight": 0.0,
             "other_weight": 0.0
         })
     
