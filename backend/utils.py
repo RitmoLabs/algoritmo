@@ -9,22 +9,17 @@ import base64
 from dateutil.parser import isoparse
 
 def fetch_recent_spotify_songs(supabase_client, user_id):
-    """Fetch user's recent Spotify songs and store as fallback."""
+    """Fetch user's recent Spotify songs and store as fallback"""
     
-    # Check if we already have fallback songs
-    existing = (
-        supabase_client
-        .from_("fallback_songs")
-        .select("song_id")
-        .eq("user_id", user_id)
-        .limit(1)
-        .execute()
-    )
-    if existing.data:
+    # Check if we already have fallback songs, this is fine.
+    existing_res = supabase_client.from_("fallback_songs").select("song_id").eq("user_id", user_id).limit(1).execute()
+    if existing_res.data:
         print(f"✅ User {user_id} already has fallback songs.")
         return
 
-    # Get user's refresh token from active_listeners table
+    # --- START OF FIX ---
+    # Get user's refresh token with a safety check
+    print(f"🔑 Attempting to fetch token for user {user_id}...")
     user_token_res = (
         supabase_client
         .from_("active_listeners")
@@ -34,24 +29,22 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         .execute()
     )
     
+    # SAFETY CHECK: If the query returns no data, or the token is missing, exit gracefully.
     if not user_token_res.data or not user_token_res.data.get("spotify_refresh_token"):
-        print(f"❌ No refresh token found for user {user_id}")
-        return
-
+        print(f"⚠️ No refresh token found for user {user_id} in 'active_listeners'. This can happen with new users. Will retry on next location update.")
+        return # Stop the function here to prevent a crash
+    
     refresh_token = user_token_res.data["spotify_refresh_token"]
+    # --- END OF FIX ---
+    
     client_id = os.getenv("SPOTIFY_CLIENT_ID")
     client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
 
+    # ... The rest of the function continues as before ...
     print(f"🔑 [utils.py] Attempting to refresh token for user {user_id}")
-
-    # --- START OF NEW, ROBUST REFRESH LOGIC ---
+    
     token_url = "https://accounts.spotify.com/api/token"
-    data = {
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-        "client_id": client_id,
-        "client_secret": client_secret  # Use the more reliable client_secret flow
-    }
+    data = {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id, "client_secret": client_secret}
     
     token_response = requests.post(token_url, data=data)
     
@@ -61,17 +54,12 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
 
     token_data = token_response.json()
     access_token = token_data.get("access_token")
-    new_refresh_token = token_data.get("refresh_token") # Check for a rotated token
+    new_refresh_token = token_data.get("refresh_token")
 
-    # If we got a new refresh token, SAVE IT IMMEDIATELY
     if new_refresh_token:
         print(f"🔄 [utils.py] New refresh token received. Updating database for user {user_id[:8]}...")
-        supabase_client.table("active_listeners").update({
-            "spotify_refresh_token": new_refresh_token
-        }).eq("user_id", user_id).execute()
-    # --- END OF NEW, ROBUST REFRESH LOGIC ---
+        supabase_client.table("active_listeners").update({"spotify_refresh_token": new_refresh_token}).eq("user_id", user_id).execute()
 
-    # Fetch recently played tracks
     url = "https://api.spotify.com/v1/me/player/recently-played?limit=50"
     headers = {"Authorization": f"Bearer {access_token}"}
     response = requests.get(url, headers=headers)
@@ -79,8 +67,8 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
     if response.status_code != 200:
         print(f"❌ [utils.py] Spotify API error fetching history: {response.status_code} - {response.text}")
         return
-
-    # The rest of your function logic for processing and inserting songs remains the same...
+    
+    # ... The rest of your function logic for processing and inserting songs ...
     tracks = response.json().get("items", [])
     rows = []
 
@@ -91,17 +79,16 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         
         dt_utc = isoparse(played_at)
         
-        tz_result = (
-            supabase_client
-            .from_("users")
-            .select("timezone")
-            .eq("id", user_id)
-            .single()
-            .execute()
-        )
-        user_tz_str = tz_result.data.get("timezone", "UTC") if tz_result.data else "UTC"
-        user_tz = pytz.timezone(user_tz_str)
+        tz_result = supabase_client.from_("users").select("timezone").eq("id", user_id).single().execute()
         
+        # Add another safety check for the timezone query
+        if not tz_result.data:
+            print(f"⚠️ No timezone found for user {user_id}. Defaulting to UTC.")
+            user_tz_str = "UTC"
+        else:
+            user_tz_str = tz_result.data.get("timezone", "UTC")
+            
+        user_tz = pytz.timezone(user_tz_str)
         dt_local = dt_utc.astimezone(user_tz)
 
         hour = dt_local.hour
@@ -126,13 +113,7 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         print("ℹ️ No recently played tracks found to use as fallback.")
         return
 
-    existing_resp = (
-        supabase_client
-        .from_("fallback_songs")
-        .select("song_id")
-        .eq("user_id", user_id)
-        .execute()
-    )
+    existing_resp = supabase_client.from_("fallback_songs").select("song_id").eq("user_id", user_id).execute()
     existing_ids = {r["song_id"] for r in existing_resp.data}
     new_rows = [r for r in rows if r["song_id"] not in existing_ids]
 
@@ -146,7 +127,7 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
             "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0, "nice_weight": 0.0, "gloomy_weight": 0.0,
             "cold_weight": 0.0, "home_weight": 0.0, "gym_weight": 0.0, "commute_weight": 0.0,
             "morning_weight": 0.0, "afternoon_weight": 0.0, "night_weight": 0.0, "work_weight": 0.0,
-            "school_weight": 0.0, "cafe_weight": 0.0, "library_weight": 0.0, "other_weight": 0.0
+            "school_weight": 0.0, "library_weight": 0.0, "other_weight": 0.0, "cafe_weight": 0.0
         } for row in new_rows]
         
         if song_entries:
