@@ -11,36 +11,32 @@ from dateutil.parser import isoparse
 def fetch_recent_spotify_songs(supabase_client, user_id):
     """Fetch user's recent Spotify songs and store as fallback"""
     
-    # Check if we already have fallback songs, this is fine.
     existing_res = supabase_client.from_("fallback_songs").select("song_id").eq("user_id", user_id).limit(1).execute()
     if existing_res.data:
         print(f"✅ User {user_id} already has fallback songs.")
         return
 
-    # --- START OF FIX ---
-    # Get user's refresh token with a safety check
-    print(f"🔑 Attempting to fetch token for user {user_id}...")
-    user_token_res = (
-        supabase_client
-        .from_("active_listeners")
-        .select("spotify_refresh_token")
-        .eq("user_id", user_id)
-        .single()
-        .execute()
-    )
-    
-    # SAFETY CHECK: If the query returns no data, or the token is missing, exit gracefully.
-    if not user_token_res.data or not user_token_res.data.get("spotify_refresh_token"):
-        print(f"⚠️ No refresh token found for user {user_id} in 'active_listeners'. This can happen with new users. Will retry on next location update.")
-        return # Stop the function here to prevent a crash
-    
-    refresh_token = user_token_res.data["spotify_refresh_token"]
-    # --- END OF FIX ---
+    # --- START OF CORRECTED FIX ---
+    try:
+        print(f"🔑 Attempting to fetch token for user {user_id}...")
+        user_token_res = (
+            supabase_client
+            .from_("active_listeners")
+            .select("spotify_refresh_token")
+            .eq("user_id", user_id)
+            .single()
+            .execute()
+        )
+        refresh_token = user_token_res.data["spotify_refresh_token"]
+    except Exception as e:
+        # This block will now "catch" the "no rows returned" error and prevent the crash.
+        print(f"⚠️ Could not fetch token for user {user_id}. This is expected for brand new users. Aborting playlist generation for now.")
+        return # Stop the function gracefully
+    # --- END OF CORRECTED FIX ---
     
     client_id = os.getenv("SPOTIFY_CLIENT_ID")
     client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
 
-    # ... The rest of the function continues as before ...
     print(f"🔑 [utils.py] Attempting to refresh token for user {user_id}")
     
     token_url = "https://accounts.spotify.com/api/token"
@@ -68,7 +64,6 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         print(f"❌ [utils.py] Spotify API error fetching history: {response.status_code} - {response.text}")
         return
     
-    # ... The rest of your function logic for processing and inserting songs ...
     tracks = response.json().get("items", [])
     rows = []
 
@@ -79,14 +74,12 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         
         dt_utc = isoparse(played_at)
         
-        tz_result = supabase_client.from_("users").select("timezone").eq("id", user_id).single().execute()
-        
-        # Add another safety check for the timezone query
-        if not tz_result.data:
+        try:
+            tz_result = supabase_client.from_("users").select("timezone").eq("id", user_id).single().execute()
+            user_tz_str = tz_result.data.get("timezone", "UTC")
+        except Exception:
             print(f"⚠️ No timezone found for user {user_id}. Defaulting to UTC.")
             user_tz_str = "UTC"
-        else:
-            user_tz_str = tz_result.data.get("timezone", "UTC")
             
         user_tz = pytz.timezone(user_tz_str)
         dt_local = dt_utc.astimezone(user_tz)
