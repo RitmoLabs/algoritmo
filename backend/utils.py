@@ -252,6 +252,31 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         f"{context['time_of_day_category']} "
         f"{context['location_category']}"
     )
+# Inside the create_playlist_from_fallback function...
+
+    print(f"🔍 Final song selection: {len(songs)} songs")
+
+    # 5) Build context string for naming
+    context_string = (
+        f"{context['weather_category']} "
+        f"{context['day_of_week_category']} "
+        f"{context['time_of_day_category']} "
+        f"{context['location_category']}"
+    )
+
+    # --- START: TEMPORARY DEBUG CODE ---
+    api_key = os.getenv("OPENAI_API_KEY")
+    if api_key:
+        print(f"✅ Found OpenAI API Key starting with: '{api_key[:5]}...' and ending with '...{api_key[-4:]}'")
+    else:
+        print("❌ CRITICAL: OpenAI API Key was NOT found in the environment.")
+    # --- END: TEMPORARY DEBUG CODE ---
+
+    # 6) Generate playlist name via OpenAI
+    try:
+        prompt = (
+            f"Create a short, catchy playlist name based on this context: {context_string}. "
+# ... the rest of the function continues as normal
 
     # 6) Generate playlist name via OpenAI
     try:
