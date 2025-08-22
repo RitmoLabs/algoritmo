@@ -1,107 +1,114 @@
-# location_monitor.py
+# backend/location_monitor.py - REVISED
+
 import os
 import time
-import redis
-import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 from supabase import create_client
-
-# Import your existing main.py logic
 from main import generate_playlist_for_user_context
-
-def generate_playlist_for_user(user_id, context):
-    """Generate playlist for user's context"""
-    return generate_playlist_for_user_context(user_id)
 
 load_dotenv()
 
-# Initialize clients
+# Initialize Supabase client
 supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
-redis_client = redis.from_url(os.getenv("REDIS_URL")) if os.getenv("REDIS_URL") else None
 
-def get_users_with_recent_location_changes(minutes=5):
-    """Get users who had location updates in the last N minutes"""
-    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
-    
-    result = supabase.table("user_locations").select(
-        "user_id, timestamp, location_category, weather_category, time_of_day_category, day_of_week_category"
-    ).gte("timestamp", cutoff).execute()
-    
-    # Group by user_id and get latest for each user
-    users_latest = {}
-    for row in result.data or []:
-        user_id = row["user_id"]
-        if user_id not in users_latest or row["timestamp"] > users_latest[user_id]["timestamp"]:
-            users_latest[user_id] = row
-    
-    return list(users_latest.values())
+def get_active_listeners():
+    """Fetches all users who are currently marked as active."""
+    res = supabase.table("active_listeners").select("user_id").eq("is_listening", True).execute()
+    return res.data or []
 
-def check_context_change(user_id, new_context):
-    """Check if this context is different from user's last processed context"""
-    cache_key = f"last_context:{user_id}"
+def get_current_context(user_id):
+    """
+    Constructs the real-time context for a user by combining their
+    latest saved location/weather with the current time/day.
+    """
+    # 1. Get the latest saved location and weather context
+    location_res = supabase.table("user_locations").select("location_category, weather_category, timezone").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
     
-    if redis_client:
-        last_context = redis_client.get(cache_key)
-        if last_context:
-            last_context = json.loads(last_context)
-            
-            # Compare context elements
-            if (last_context.get("location_category") == new_context.get("location_category") and
-                last_context.get("weather_category") == new_context.get("weather_category") and
-                last_context.get("time_of_day_category") == new_context.get("time_of_day_category") and
-                last_context.get("day_of_week_category") == new_context.get("day_of_week_category")):
-                return False  # No change
+    if not location_res.data:
+        return None
+
+    # 2. Get the current time and day context
+    now = datetime.now(timezone.utc)
+    hour = now.hour
+    
+    # Correctly determine time of day in UTC
+    time_of_day = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
+    day_of_week = now.weekday() # Monday is 0 and Sunday is 6
+
+    return {
+        "location_category": location_res.data.get("location_category", "Other"),
+        "weather_category": location_res.data.get("weather_category", "nice"),
+        "time_of_day_category": time_of_day,
+        "day_of_week_category": day_of_week
+    }
+
+def get_last_playlist_context(user_id):
+    """Fetches the context from the user's most recently created playlist."""
+    playlist_res = supabase.table("personalized_playlists").select("location_category, weather_category, time_of_day_category, day_of_week_category").eq("user_id", user_id).order("created_at", desc=True).limit(1).single().execute()
+    
+    if not playlist_res.data:
+        return None
         
-        # Cache new context
-        redis_client.setex(cache_key, 3600, json.dumps(new_context))  # 1 hour expiry
-    
-    return True  # Context changed or no cache
+    return {
+        "location_category": playlist_res.data.get("location_category"),
+        "weather_category": playlist_res.data.get("weather_category"),
+        "time_of_day_category": playlist_res.data.get("time_of_day_category"),
+        "day_of_week_category": playlist_res.data.get("day_of_week_category")
+    }
 
-def send_playlist_notification(user_id, playlist_name):
-    """Send push notification for new playlist"""
-    # TODO: Implement Firebase push notification
-    print(f"🔔 NOTIFICATION: New playlist '{playlist_name}' ready for {user_id}")
-    
-    # For now, just log. Later integrate with Firebase
-    # notification_data = {
-    #     "title": "🎵 New playlist ready!",
-    #     "body": f"'{playlist_name}' is perfect for your current vibe",
-    #     "data": {"type": "new_playlist", "playlist_name": playlist_name}
-    # }
 
-def monitor_location_changes():
-    """Main monitoring loop - runs every minute"""
-    print("🎯 Starting location change monitoring...")
+def context_has_changed(current_context, last_playlist_context):
+    """Compares two context dictionaries to see if they are different."""
+    if not last_playlist_context:
+        return True # If there's no previous playlist, context is always "new"
+    
+    # Only trigger on a change in time of day or weather for stationary users
+    if current_context["time_of_day_category"] != last_playlist_context["time_of_day_category"]:
+        return True
+    if current_context["weather_category"] != last_playlist_context["weather_category"]:
+        return True
+        
+    return False
+
+def monitor_active_users():
+    """Main monitoring loop - runs every 5 minutes."""
+    print("🎯 Starting true context monitoring for active users...")
     
     while True:
         try:
-            # Get users with recent location changes (last 5 minutes)
-            recent_changes = get_users_with_recent_location_changes(minutes=5)
+            active_listeners = get_active_listeners()
+            print(f"👂 Found {len(active_listeners)} active listeners to check.")
             
-            print(f"📍 Found {len(recent_changes)} recent location updates")
-            
-            for change in recent_changes:
-                user_id = change["user_id"]
-                context = {
-                    "location_category": change["location_category"],
-                    "weather_category": change["weather_category"],
-                    "time_of_day_category": change["time_of_day_category"], 
-                    "day_of_week_category": change["day_of_week_category"]
-                }
+            for listener in active_listeners:
+                user_id = listener["user_id"]
                 
-                # Check if context actually changed
-                if check_context_change(user_id, context):
-                    print(f"🔄 Context change detected for {user_id}: {context}")
-                    generate_playlist_for_user(user_id, context)
+                # Get the user's real-time context
+                current_context = get_current_context(user_id)
+                if not current_context:
+                    print(f"⏭️ Skipping user {user_id[:8]} (no location data).")
+                    continue
+                
+                # Get the context of their last generated playlist
+                last_playlist_context = get_last_playlist_context(user_id)
+                
+                print(f"   - User {user_id[:8]}:")
+                print(f"     Current Context -> {current_context['time_of_day_category']}")
+                print(f"     Last Playlist -> {last_playlist_context.get('time_of_day_category') if last_playlist_context else 'None'}")
+
+                # If context has changed, generate a new playlist
+                if context_has_changed(current_context, last_playlist_context):
+                    print(f"🔄 Context change detected for stationary user {user_id[:8]}. Generating new playlist.")
+                    generate_playlist_for_user_context(user_id, current_context)
                 else:
-                    print(f"⏭️ No context change for {user_id}")
-            
+                    print(f"✅ Context for {user_id[:8]} is stable. No action needed.")
+
         except Exception as e:
             print(f"❌ Error in monitoring loop: {e}")
         
-        # Wait 1 minute before next check
-        time.sleep(60)
+        # Wait 5 minutes before the next check
+        print("\n--- Cycle complete. Waiting 5 minutes... ---\n")
+        time.sleep(300)
 
 if __name__ == "__main__":
-    monitor_location_changes()
+    monitor_active_users()
