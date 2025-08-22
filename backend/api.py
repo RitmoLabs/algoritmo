@@ -7,7 +7,6 @@ import math
 from dotenv import load_dotenv
 from supabase import create_client
 from main import generate_playlist_for_user_context
-from location_monitor import check_context_change
 
 load_dotenv()
 
@@ -184,45 +183,26 @@ def handle_location_update():
         
         # CHECK IF CONTEXT CHANGED AND GENERATE PLAYLIST IMMEDIATELY
         if check_context_change(user_id, context):
-            print(f"🔄 Context change detected - generating playlist immediately")
-            
-            try:
-                playlist_result = generate_playlist_for_user_context(user_id, context)
-                print(f"🎵 Playlist generation result: {playlist_result}")
-                
-                return jsonify({
-                    "status": "success",
-                    "message": "Location categorized and playlist generated",
-                    "location_category": location_category,
-                    "weather": weather_data['weather'],
-                    "playlist_generated": True,
-                    "playlist": playlist_result
-                })
-                
-            except Exception as playlist_error:
-                print(f"❌ Playlist generation failed: {playlist_error}")
-                # Still return success for location update, even if playlist fails
-                return jsonify({
-                    "status": "success",
-                    "message": "Location categorized, playlist generation failed",
-                    "location_category": location_category,
-                    "weather": weather_data['weather'],
-                    "playlist_generated": False,
-                    "error": str(playlist_error)
-                })
-        else:
-            print(f"⏭️ No context change - no new playlist needed")
-            return jsonify({
-                "status": "success",
-                "message": "Location categorized, no context change",
-                "location_category": location_category,
-                "weather": weather_data['weather'],
-                "playlist_generated": False
-            })
-            
-    except Exception as e:
-        print(f"❌ API Error: {e}")
-        return jsonify({"error": str(e)}), 500
+            print(f"🔄 Significant move detected - generating playlist")
+try:
+    playlist_result = generate_playlist_for_user_context(user_id, context)
+    print(f"🎵 Playlist generation result: {playlist_result}")
+
+    return jsonify({
+        "status": "success",
+        "message": "Location categorized and playlist generated",
+        "playlist_generated": True if playlist_result else False,
+        "playlist": playlist_result
+    })
+
+except Exception as playlist_error:
+    print(f"❌ Playlist generation failed: {playlist_error}")
+    return jsonify({
+        "status": "success",
+        "message": "Location categorized, but playlist generation failed",
+        "playlist_generated": False,
+        "error": str(playlist_error)
+    }), 500
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
