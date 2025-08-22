@@ -124,6 +124,8 @@ def debug_env():
         "google_key_preview": os.getenv("GOOGLE_PLACES_API_KEY", "MISSING")[:10] + "..." if os.getenv("GOOGLE_PLACES_API_KEY") else "MISSING"
     })
 
+# In backend/api.py
+
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
     """Called by mobile app when significant location change detected"""
@@ -137,18 +139,18 @@ def handle_location_update():
         print(f"📱 Received location update for user: {user_id}")
         
         # Get user's latest raw location from database
-        latest = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
+        latest_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
         
-        if not latest.data:
-            return jsonify({"message": "No location data found"}), 404
+        if not latest_res.data:
+            return jsonify({"message": "No location data found for user"}), 404
         
-        location = latest.data[0]
+        location = latest_res.data
         lat = location['latitude']
         lng = location['longitude']
         
         print(f"📍 Processing location: {lat}, {lng}")
         
-        # Call Google Places and Weather APIs from backend (secure)
+        # Call Google Places and Weather APIs from backend
         location_category = get_location_category_backend(lat, lng)
         weather_data = get_weather_backend(lat, lng)
         
@@ -159,50 +161,52 @@ def handle_location_update():
         now = datetime.now(timezone.utc)
         hour = now.hour
         time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
-        day_of_week_category = now.weekday()  # 0 = Monday, 6 = Sunday
+        day_of_week_category = now.weekday()
         
         # Update the record with categorized data
-        update_result = supabase.table("user_locations").update({
+        supabase.table("user_locations").update({
             'location_category': location_category,
             'city': weather_data['city'],
             'weather': weather_data['weather'],
             'temperature': weather_data['temperature']
         }).eq('id', location['id']).execute()
         
-        print(f"✅ Updated location record with categories")
+        print("✅ Updated location record with categories")
         
         # BUILD CONTEXT FOR PLAYLIST GENERATION
         context = {
             "location_category": location_category,
-            "weather_category": weather_data['weather'],  # Already categorized
+            "weather_category": "nice" if "cloudy" in weather_data.get('weather', '').lower() else "gloomy", # Simplified for now
             "time_of_day_category": time_of_day_category,
             "day_of_week_category": day_of_week_category
         }
         
-        print(f"🎯 Context: {context}")
+        print(f"🎯 Context for playlist: {context}")
         
-        # CHECK IF CONTEXT CHANGED AND GENERATE PLAYLIST IMMEDIATELY
-        if check_context_change(user_id, context):
-            print(f"🔄 Significant move detected - generating playlist")
-try:
-    playlist_result = generate_playlist_for_user_context(user_id, context)
-    print(f"🎵 Playlist generation result: {playlist_result}")
-
-    return jsonify({
-        "status": "success",
-        "message": "Location categorized and playlist generated",
-        "playlist_generated": True if playlist_result else False,
-        "playlist": playlist_result
-    })
-
-except Exception as playlist_error:
-    print(f"❌ Playlist generation failed: {playlist_error}")
-    return jsonify({
-        "status": "success",
-        "message": "Location categorized, but playlist generation failed",
-        "playlist_generated": False,
-        "error": str(playlist_error)
-    }), 500
+        # A significant move IS a context change, so we always try to generate a playlist.
+        # The "no duplicates" check in main.py will handle redundancy.
+        print(f"🔄 Significant move detected - generating playlist")
+        try:
+            playlist_result = generate_playlist_for_user_context(user_id, context)
+            print(f"🎵 Playlist generation result: {playlist_result}")
+            return jsonify({
+                "status": "success",
+                "message": "Location categorized and playlist generated",
+                "playlist_generated": True if playlist_result else False,
+                "playlist": playlist_result
+            })
+        except Exception as playlist_error:
+            print(f"❌ Playlist generation failed: {playlist_error}")
+            return jsonify({
+                "status": "success",
+                "message": "Location categorized, but playlist generation failed",
+                "playlist_generated": False,
+                "error": str(playlist_error)
+            }), 500
+            
+    except Exception as e:
+        print(f"❌ Error in handle_location_update: {e}")
+        return jsonify({"error": "An internal error occurred"}), 500
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
