@@ -20,7 +20,7 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 # Initialize Supabase client
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- START OF CHANGES ---
+# --- START OF CHANGES --
 
 def refresh_spotify_access_token(spotify_refresh_token):
     """
