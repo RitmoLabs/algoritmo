@@ -13,23 +13,28 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-def generate_playlist_for_user_context(user_id):
+def generate_playlist_for_user_context(user_id, context): # Now accepts context
     """Generate playlist for a specific user - the main logic as a function"""
     try:
         print(f"🎯 Generating playlist for user: {user_id}")
         
         # Step 0: Ensure fallback songs are populated
-        print(f"📀 Checking fallback songs for {user_id}")
+        print(f"📀 Checking/Populating fallback songs for {user_id}")
         fetch_recent_spotify_songs(supabase_client, user_id)
         
-        # Step 1: Get current context snapshot
-        print("📍 Fetching current context snapshot...")
-        context = get_current_context_snapshot(supabase_client, user_id)
-        if not context:
-            print("❌ Context snapshot not found.")
+        # VERIFY that fallback songs were actually populated before continuing.
+        fallback_check = supabase_client.table("fallback_songs").select("song_id", count="exact").eq("user_id", user_id).execute()
+        
+        if not fallback_check.data or fallback_check.count == 0:
+            print("❌ Fallback songs could not be populated. Aborting playlist generation for now.")
             return None
         
-        print(f"🧠 Context snapshot: {context}")
+        # Step 1: Use the context passed from the API handler
+        if not context:
+            print("❌ Context snapshot not provided.")
+            return None
+        
+        print(f"🧠 Using context: {context}")
         
         # Step 2: Check for existing playlist
         print("🔎 Checking for existing playlist...")
@@ -38,7 +43,7 @@ def generate_playlist_for_user_context(user_id):
             print(f"📀 Using existing playlist: {existing['playlist_name']}")
             return existing
         
-        # Step 3: Create new playlist
+        # Step 3: Create new playlist from the now-guaranteed fallback songs
         print("🛠️ Creating new playlist...")
         new_playlist = create_playlist_from_fallback(supabase_client, user_id, context)
         if new_playlist:

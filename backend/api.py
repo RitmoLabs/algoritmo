@@ -6,7 +6,8 @@ import requests
 import math
 from dotenv import load_dotenv
 from supabase import create_client
-from location_monitor import generate_playlist_for_user, check_context_change
+from main import generate_playlist_for_user_context
+from location_monitor import check_context_change
 
 load_dotenv()
 
@@ -186,7 +187,7 @@ def handle_location_update():
             print(f"🔄 Context change detected - generating playlist immediately")
             
             try:
-                playlist_result = generate_playlist_for_user(user_id, context)
+                playlist_result = generate_playlist_for_user_context(user_id, context)
                 print(f"🎵 Playlist generation result: {playlist_result}")
                 
                 return jsonify({
