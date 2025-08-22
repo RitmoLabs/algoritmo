@@ -1,4 +1,4 @@
-# track_user_behavior.py - REVISED TO HANDLE TOKEN ROTATION
+# track_user_behavior.py
 import requests
 import os
 import json
