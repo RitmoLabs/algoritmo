@@ -13,48 +13,57 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 supabase_client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-def generate_playlist_for_user_context(user_id, context): # Now accepts context
-    """Generate playlist for a specific user - the main logic as a function"""
+def generate_playlist_for_user_context(user_id, context):
+    """Generate playlist for a specific user - DETAILED LOGGING VERSION"""
+    print("\n--- 🏁 STARTING PLAYLIST GENERATION 🏁 ---")
     try:
-        print(f"🎯 Generating playlist for user: {user_id}")
-        
-        # Step 0: Ensure fallback songs are populated
-        print(f"📀 Checking/Populating fallback songs for {user_id}")
+        # Step 1: Attempt to populate fallback songs
+        print(f"Step 1: Calling fetch_recent_spotify_songs for user {user_id}...")
         fetch_recent_spotify_songs(supabase_client, user_id)
-        
-        # VERIFY that fallback songs were actually populated before continuing.
+        print("Step 1: Finished fetch_recent_spotify_songs call.")
+
+        # Step 2: Verify that fallback songs were actually populated.
+        print("Step 2: Verifying that fallback songs now exist in the database...")
         fallback_check = supabase_client.table("fallback_songs").select("song_id", count="exact").eq("user_id", user_id).execute()
         
         if not fallback_check.data or fallback_check.count == 0:
-            print("❌ Fallback songs could not be populated. Aborting playlist generation for now.")
+            print("🚫 EXIT POINT A: No fallback songs found in database. Aborting.")
+            print("--- 🛑 PLAYLIST GENERATION FAILED 🛑 ---\n")
             return None
+        print(f"✅ Step 2 OK: Found {fallback_check.count} fallback songs.")
         
-        # Step 1: Use the context passed from the API handler
+        # Step 3: Use the provided context
+        print(f"Step 3: Using context: {context}")
         if not context:
-            print("❌ Context snapshot not provided.")
+            print("🚫 EXIT POINT B: Context object is missing. Aborting.")
+            print("--- 🛑 PLAYLIST GENERATION FAILED 🛑 ---\n")
             return None
         
-        print(f"🧠 Using context: {context}")
-        
-        # Step 2: Check for existing playlist
-        print("🔎 Checking for existing playlist...")
+        # Step 4: Check for an existing playlist with this exact context
+        print("Step 4: Checking for an existing playlist to avoid duplicates...")
         existing = fetch_playlist_for_context(supabase_client, user_id, context)
         if existing:
-            print(f"📀 Using existing playlist: {existing['playlist_name']}")
+            print(f"📀 EXIT POINT C: Found existing playlist '{existing['playlist_name']}'. No action needed.")
+            print("--- ✅ PLAYLIST GENERATION COMPLETE (Used Existing) ✅ ---\n")
             return existing
+        print("✅ Step 4 OK: No duplicate playlist found.")
         
-        # Step 3: Create new playlist from the now-guaranteed fallback songs
-        print("🛠️ Creating new playlist...")
+        # Step 5: If all checks pass, call the function to create the new playlist
+        print("Step 5: Calling create_playlist_from_fallback...")
         new_playlist = create_playlist_from_fallback(supabase_client, user_id, context)
+        
         if new_playlist:
-            print(f"🎉 New playlist: {new_playlist['playlist_name']}")
+            print(f"🎉 SUCCESS: New playlist '{new_playlist['playlist_name']}' was created.")
+            print("--- ✅ PLAYLIST GENERATION COMPLETE (Created New) ✅ ---\n")
             return new_playlist
         else:
-            print("❌ Failed to generate playlist.")
+            print("🚫 EXIT POINT D: create_playlist_from_fallback returned nothing. Aborting.")
+            print("--- 🛑 PLAYLIST GENERATION FAILED 🛑 ---\n")
             return None
             
     except Exception as e:
-        print(f"❌ Error generating playlist for {user_id}: {e}")
+        print(f"❌ CRITICAL ERROR in generate_playlist_for_user_context: {e}")
+        print("--- 🛑 PLAYLIST GENERATION FAILED 🛑 ---\n")
         return None
 
 # Remove the automatic execution - only run when called as script
