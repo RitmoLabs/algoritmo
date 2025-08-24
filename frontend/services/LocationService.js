@@ -217,6 +217,16 @@ class LocationService {
       // Get location and weather
       const { category, city } = await this.getLocationCategory(latitude, longitude)
       const { weather, temperature } = await this.getWeather(latitude, longitude)
+
+      // --- START: NEW SPEED DETECTION LOGIC ---
+      const speed_mps = location.coords.speed; // Speed in meters per second
+      let finalCategory = category; // Start with the category from Google Places
+
+      // If speed is over ~20 mph (8.9 m/s), override the category to "Commute".
+      if (speed_mps && speed_mps > 8.9) {
+        finalCategory = "Commute";
+        console.log(`💨 Speed detected (${speed_mps.toFixed(1)} m/s). Overriding category to Commute.`);
+      }
   
       // GET LOCAL TIME INFO - This is LOCAL to the device!
       const now = new Date()
@@ -258,7 +268,7 @@ class LocationService {
         user_id: userId,
         latitude: latitude,
         longitude: longitude,
-        location_category: category,
+        location_category: finalCategory,  // Final category after speed check
         weather: weather,  // Raw weather text
         weather_category: weatherCategory,  // Properly categorized
         temperature: temperature,
