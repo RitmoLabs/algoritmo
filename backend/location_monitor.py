@@ -23,7 +23,7 @@ def get_current_context(user_id):
     latest saved location/weather with the current time/day.
     """
     # 1. Get the latest saved location and weather context
-    location_res = supabase.table("user_locations").select("location_category, weather_category, timezone").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
+    location_res = supabase.table("user_locations").select("location_category, weather_category").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
     
     if not location_res.data:
         return None
@@ -32,7 +32,6 @@ def get_current_context(user_id):
     now = datetime.now(timezone.utc)
     hour = now.hour
     
-    # Correctly determine time of day in UTC
     time_of_day = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
     day_of_week = now.weekday() # Monday is 0 and Sunday is 6
 
