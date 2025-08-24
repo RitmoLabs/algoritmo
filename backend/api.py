@@ -124,8 +124,6 @@ def debug_env():
         "google_key_preview": os.getenv("GOOGLE_PLACES_API_KEY", "MISSING")[:10] + "..." if os.getenv("GOOGLE_PLACES_API_KEY") else "MISSING"
     })
 
-# In backend/api.py
-
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
     """Called by mobile app when significant location change detected"""
@@ -162,29 +160,28 @@ def handle_location_update():
         hour = now.hour
         time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
         day_of_week_category = now.weekday()
-        
-        # Update the record with categorized data
-        supabase.table("user_locations").update({
-            'location_category': location_category,
-            'city': weather_data['city'],
-            'weather': weather_data['weather'],
-            'temperature': weather_data['temperature']
-        }).eq('id', location['id']).execute()
-        
-        print("✅ Updated location record with categories")
-        
-        # BUILD CONTEXT FOR PLAYLIST GENERATION
+
+        # Build the full context object with corrected weather logic
         context = {
             "location_category": location_category,
-            "weather_category": "nice" if "cloudy" in weather_data.get('weather', '').lower() else "gloomy", # Simplified for now
+            "weather_category": "gloomy" if any(w in weather_data.get('weather', '').lower() for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']) else "nice",
             "time_of_day_category": time_of_day_category,
             "day_of_week_category": day_of_week_category
         }
-        
+
+        # Now, update the database record with ALL the corrected categories in a single call
+        supabase.table("user_locations").update({
+            'location_category': context['location_category'],
+            'city': weather_data['city'],
+            'weather': weather_data['weather'],
+            'temperature': weather_data['temperature'],
+            'weather_category': context['weather_category']
+        }).eq('id', location['id']).execute()
+
+        print("✅ Updated location record with all corrected categories")
         print(f"🎯 Context for playlist: {context}")
         
         # A significant move IS a context change, so we always try to generate a playlist.
-        # The "no duplicates" check in main.py will handle redundancy.
         print(f"🔄 Significant move detected - generating playlist")
         try:
             playlist_result = generate_playlist_for_user_context(user_id, context)
