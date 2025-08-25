@@ -8,6 +8,9 @@ class LocationService {
   static isTracking = false
   static trackingInterval = null
 
+  static lastKnownCategory = null; // Remembers the last context
+  static commuteStopTime = null;
+
   static async requestPermissions() {
     const { status } = await Location.requestForegroundPermissionsAsync()
     if (status !== 'granted') {
@@ -185,47 +188,47 @@ class LocationService {
 
   static async updateUserLocation(userId) {
     try {
-      console.log('📍 Checking location...')
-      
-      const location = await this.getCurrentLocation()
-      if (!location) return
+      console.log('📍 Checking location...');
+      const location = await this.getCurrentLocation();
+      if (!location) return;
   
-      const { latitude, longitude } = location.coords
+      const { latitude, longitude } = location.coords;
   
-      if (latitude === 0 && longitude === 0) {
-        console.log('📍 No valid location, skipping.')
-        return
-      }
-  
-      // Check if moved significantly
       if (this.lastKnownLocation) {
-        const distance = this.haversine(
-          this.lastKnownLocation.latitude,
-          this.lastKnownLocation.longitude,
-          latitude,
-          longitude
-        )
-        
+        const distance = this.haversine(this.lastKnownLocation.latitude, this.lastKnownLocation.longitude, latitude, longitude);
         if (distance < 0.02) {
-          console.log(`📍 User hasn't moved much (${(distance * 1000).toFixed(1)}m), skipping update`)
-          return
+          console.log(`📍 User hasn't moved much (${(distance * 1000).toFixed(1)}m), skipping update.`);
+          return;
         }
       }
   
-      console.log('📍 Significant location change detected, updating...')
-  
-      // Get location and weather
-      const { category, city } = await this.getLocationCategory(latitude, longitude)
-      const { weather, temperature } = await this.getWeather(latitude, longitude)
+      console.log('📍 Significant location change detected, updating...');
+      const { category, city } = await this.getLocationCategory(latitude, longitude);
+      const { weather, temperature } = await this.getWeather(latitude, longitude);
+      
+      // --- START: NEW STOP-AND-GO TRAFFIC LOGIC ---
+      const speed_mps = location.coords.speed;
+      let finalCategory = category;
+      const COMMUTE_GRACE_PERIOD = 5 * 60 * 1000; // 5 minutes in milliseconds
 
-      // --- START: NEW SPEED DETECTION LOGIC ---
-      const speed_mps = location.coords.speed; // Speed in meters per second
-      let finalCategory = category; // Start with the category from Google Places
-
-      // If speed is over ~20 mph (8.9 m/s), override the category to "Commute".
-      if (speed_mps && speed_mps > 8.9) {
+      // If moving fast, you are definitely commuting.
+      if (speed_mps && speed_mps > 8.9) { // ~20 mph
         finalCategory = "Commute";
-        console.log(`💨 Speed detected (${speed_mps.toFixed(1)} m/s). Overriding category to Commute.`);
+        this.commuteStopTime = null; // Reset the stop timer
+        console.log(`💨 Speed detected. Setting context to Commute.`);
+      } 
+      // If you've stopped, but your last known context was "Commute"...
+      else if (this.lastKnownCategory === "Commute") {
+        if (this.commuteStopTime === null) {
+          this.commuteStopTime = Date.now();
+        }
+        if (Date.now() - this.commuteStopTime < COMMUTE_GRACE_PERIOD) {
+          finalCategory = "Commute"; // Force the context to remain "Commute".
+          console.log(`🛑 Stopped, but within the 5-minute commute grace period. Staying in Commute context.`);
+        } else {
+          this.commuteStopTime = null;
+          console.log(`🛑 Commute grace period expired. Switching to new context: ${finalCategory}`);
+        }
       }
   
       // GET LOCAL TIME INFO - This is LOCAL to the device!

@@ -65,9 +65,14 @@ def fetch_recent_spotify_songs(supabase_client, user_id):
         return
     
     tracks = response.json().get("items", [])
-    rows = []
-
+    unique_tracks = {}
     for item in tracks:
+        song_id = item["track"]["id"]
+        if song_id not in unique_tracks:
+            unique_tracks[song_id] = item
+
+    rows = []
+    for item in unique_tracks.values():
         played_at = item.get("played_at")
         if not played_at:
             continue
