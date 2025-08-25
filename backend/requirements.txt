@@ -7,6 +7,6 @@ python-dateutil==2.8.2
 # New dependencies (for api.py)
 flask==2.3.3
 gunicorn==21.2.0
-openai==0.28.1
+openai>=1.0.0
 pytz==2023.3
 redis==4.6.0

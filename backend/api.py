@@ -126,81 +126,41 @@ def debug_env():
 
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
-    """Called by mobile app when significant location change detected"""
+    """Called by mobile app when a significant move is detected"""
     try:
         data = request.json
         user_id = data.get('user_id')
-        
+
         if not user_id:
-            return jsonify({"error": "user_id required"}), 400
-        
+            return jsonify({"error": "user_id is required"}), 400
+
         print(f"📱 Received location update for user: {user_id}")
-        
-        # Get user's latest raw location from database
+
+        # Get the context directly from the latest user_locations record
+        # which was just inserted by the mobile app.
         latest_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
-        
+
         if not latest_res.data:
             return jsonify({"message": "No location data found for user"}), 404
-        
-        location = latest_res.data
-        lat = location['latitude']
-        lng = location['longitude']
-        
-        print(f"📍 Processing location: {lat}, {lng}")
-        
-        # Call Google Places and Weather APIs from backend
-        location_category = get_location_category_backend(lat, lng)
-        weather_data = get_weather_backend(lat, lng)
-        
-        print(f"🏢 Location category: {location_category}")
-        print(f"🌤️ Weather: {weather_data}")
-        
-        # Get time context
-        now = datetime.now(timezone.utc)
-        hour = now.hour
-        time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
-        day_of_week_category = now.weekday()
 
-        # Build the full context object with corrected weather logic
-        context = {
-            "location_category": location_category,
-            "weather_category": "gloomy" if any(w in weather_data.get('weather', '').lower() for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']) else "nice",
-            "time_of_day_category": time_of_day_category,
-            "day_of_week_category": day_of_week_category
-        }
+        # The context is the data from the table. No need to re-calculate anything.
+        context = latest_res.data
+        print(f"🎯 Using context from mobile app: {context}")
 
-        # Now, update the database record with ALL the corrected categories in a single call
-        supabase.table("user_locations").update({
-            'location_category': context['location_category'],
-            'city': weather_data['city'],
-            'weather': weather_data['weather'],
-            'temperature': weather_data['temperature'],
-            'weather_category': context['weather_category']
-        }).eq('id', location['id']).execute()
-
-        print("✅ Updated location record with all corrected categories")
-        print(f"🎯 Context for playlist: {context}")
-        
-        # A significant move IS a context change, so we always try to generate a playlist.
-        print(f"🔄 Significant move detected - generating playlist")
+        print(f"🔄 Generating playlist for context...")
         try:
             playlist_result = generate_playlist_for_user_context(user_id, context)
             print(f"🎵 Playlist generation result: {playlist_result}")
             return jsonify({
                 "status": "success",
-                "message": "Location categorized and playlist generated",
+                "message": "Playlist generation triggered",
                 "playlist_generated": True if playlist_result else False,
                 "playlist": playlist_result
             })
         except Exception as playlist_error:
             print(f"❌ Playlist generation failed: {playlist_error}")
-            return jsonify({
-                "status": "success",
-                "message": "Location categorized, but playlist generation failed",
-                "playlist_generated": False,
-                "error": str(playlist_error)
-            }), 500
-            
+            return jsonify({"status": "error", "message": "Playlist generation failed"}), 500
+
     except Exception as e:
         print(f"❌ Error in handle_location_update: {e}")
         return jsonify({"error": "An internal error occurred"}), 500
