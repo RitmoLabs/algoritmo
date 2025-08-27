@@ -19,27 +19,21 @@ def get_active_listeners():
 
 def get_current_context(user_id):
     """
-    Constructs the real-time context for a user by combining their
-    latest saved location/weather with the current time/day.
+    Gets the user's context from their most recent location record.
+    Uses the mobile app's calculations instead of recalculating.
     """
-    # 1. Get the latest saved location and weather context
-    location_res = supabase.table("user_locations").select("location_category, weather_category").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
+    # Get ALL context data that the mobile app already calculated
+    location_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
     
     if not location_res.data:
         return None
 
-    # 2. Get the current time and day context
-    now = datetime.now(timezone.utc)
-    hour = now.hour
-    
-    time_of_day = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
-    day_of_week = now.weekday() # Monday is 0 and Sunday is 6
-
+    # Use the mobile app's pre-calculated context - don't recalculate anything
     return {
         "location_category": location_res.data.get("location_category", "Other"),
         "weather_category": location_res.data.get("weather_category", "nice"),
-        "time_of_day_category": time_of_day,
-        "day_of_week_category": day_of_week
+        "time_of_day_category": location_res.data.get("time_of_day_category", "afternoon"),
+        "day_of_week_category": location_res.data.get("day_of_week_category", 2)
     }
 
 def get_last_playlist_context(user_id):
