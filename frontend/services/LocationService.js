@@ -42,84 +42,6 @@ class LocationService {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  static async getLocationCategory(lat, lon) {
-    try {
-      const extras = Constants.expoConfig?.extra || {};
-      const GOOGLE_PLACES_API_KEY = extras.GOOGLE_PLACES_API_KEY;
-
-      if (!GOOGLE_PLACES_API_KEY) {
-        console.error('❌ Google Places API Key is missing from app.config.js!');
-        return { category: "Other", city: "Unknown" };
-      }
-      
-      const url = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${lat},${lon}&radius=50&key=${GOOGLE_PLACES_API_KEY}`;
-      const response = await fetch(url);
-      const data = await response.json();
-
-      if (data.status !== 'OK' && data.status !== 'ZERO_RESULTS') {
-        console.warn('📍 Google Places API returned status:', data.status);
-        return { category: "Other", city: "Unknown" };
-      }
-
-      let closest = Infinity;
-      let bestTypes = [];
-      let city = "Unknown";
-      if (data.results && data.results.length > 0) {
-        city = data.results[0].vicinity?.split(',').pop().trim() || "Unknown";
-      }
-
-      for (const result of data.results || []) {
-        const types = result.types || [];
-        const plat = result.geometry.location.lat;
-        const plon = result.geometry.location.lng;
-        const distance = this.haversine(lat, lon, plat, plon);
-        
-        if (distance < closest) {
-          closest = distance;
-          bestTypes = types;
-        }
-      }
-
-      let category = "Other";
-      if (bestTypes.some(t => ["gym"].includes(t))) category = "Gym";
-      else if (bestTypes.some(t => ["school", "university"].includes(t))) category = "School";
-      else if (bestTypes.some(t => ["library"].includes(t))) category = "Library";
-      else if (bestTypes.some(t => ["cafe"].includes(t))) category = "Cafe";
-      else if (bestTypes.some(t => ["transit_station", "bus_station", "train_station"].includes(t))) category = "Commute";
-      else if (bestTypes.some(t => ["lodging", "point_of_interest"].includes(t) && closest > 0.05)) category = "Other"; // If it's just a general POI far away, it's "Other"
-      else if (bestTypes.length === 0 || bestTypes.some(t => ["route", "street_address", "premise"].includes(t))) category = "Home"; // Assume Home if it's just a residential address
-
-      return { category, city };
-    } catch (error) {
-      console.error('❌ Google Places API error:', error);
-      return { category: "Other", city: "Unknown" };
-    }
-  }
-
-  static async getWeather(lat, lon) {
-    try {
-      const extras = Constants.expoConfig?.extra || {};
-      const WEATHER_API_KEY = extras.WEATHER_API_KEY;
-
-      if (!WEATHER_API_KEY) {
-        console.error('❌ Weather API Key is missing from app.config.js!');
-        return { weather: "Unknown", temperature: 20 };
-      }
-      
-      const url = `https://api.weatherapi.com/v1/current.json?key=${WEATHER_API_KEY}&q=${lat},${lon}`;
-      const response = await fetch(url);
-      const data = await response.json();
-      
-      return {
-        weather: data.current.condition.text,
-        temperature: data.current.temp_c
-      };
-    } catch (error) {
-      console.error('❌ Weather API error:', error);
-      return { weather: "Unknown", temperature: 20 };
-    }
-  }
-
   static async updateUserLocation(userId) {
     try {
       console.log('📍 Checking location...');
@@ -137,11 +59,9 @@ class LocationService {
       }
   
       console.log('📍 Significant location change detected, updating...');
-      const { category, city } = await this.getLocationCategory(latitude, longitude);
-      const { weather, temperature } = await this.getWeather(latitude, longitude);
       
       const speed_mps = location.coords.speed;
-      let finalCategory = category;
+      let finalCategory = "Other"; // Default for stationary
       const COMMUTE_GRACE_PERIOD = 5 * 60 * 1000;
 
       if (speed_mps && speed_mps > 8.9) {
@@ -157,7 +77,7 @@ class LocationService {
           console.log(`🛑 Stopped, but within the 5-minute commute grace period.`);
         } else {
           this.commuteStopTime = null;
-          console.log(`🛑 Commute grace period expired. Switching to new context: ${finalCategory}`);
+          console.log(`🛑 Commute grace period expired. Backend will determine new context.`);
         }
       }
 
@@ -167,23 +87,15 @@ class LocationService {
       const timeOfDayCategory = (hour >= 4 && hour < 11) ? 'morning' : (hour >= 11 && hour < 18) ? 'afternoon' : 'night';
       const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
       
-      let weatherCategory = 'nice';
-      const weatherLower = (weather || '').toLowerCase();
-      if (temperature < 10) {
-        weatherCategory = 'cold';
-      } else {
-        const gloomyConditions = ['rain', 'drizzle', 'thunderstorm', 'storm', 'showers', 'fog', 'mist', 'haze', 'overcast'];
-        if (gloomyConditions.some(condition => weatherLower.includes(condition))) {
-          weatherCategory = 'gloomy';
-        }
-      }
-      
       const data = {
-        user_id: userId, latitude, longitude,
+        user_id: userId, 
+        latitude, 
+        longitude,
         location_category: finalCategory,
-        weather, weather_category: weatherCategory, temperature, city,
-        time_of_day: hour, time_of_day_category: timeOfDayCategory,
-        day_of_week: dayNames[dayOfWeek], day_of_week_category: dayOfWeek,
+        time_of_day: hour, 
+        time_of_day_category: timeOfDayCategory,
+        day_of_week: dayNames[dayOfWeek], 
+        day_of_week_category: dayOfWeek,
         timestamp: new Date().toISOString()
       };
   
