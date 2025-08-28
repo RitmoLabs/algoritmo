@@ -136,30 +136,64 @@ def handle_location_update():
 
         print(f"📱 Received location update for user: {user_id}")
 
-        # Get the context directly from the latest user_locations record
-        # which was just inserted by the mobile app.
-        latest_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
+        # 1. Get the raw location record that the app just inserted
+        latest_res = supabase.table("user_locations").select("id, latitude, longitude").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
 
         if not latest_res.data:
             return jsonify({"message": "No location data found for user"}), 404
 
-        # The context is the data from the table. No need to re-calculate anything.
-        context = latest_res.data
-        print(f"🎯 Using context from mobile app: {context}")
+        location = latest_res.data
+        lat = location['latitude']
+        lng = location['longitude']
+        
+        print(f"📍 Processing raw location: {lat}, {lng}")
 
-        print(f"🔄 Generating playlist for context...")
-        try:
-            playlist_result = generate_playlist_for_user_context(user_id, context)
-            print(f"🎵 Playlist generation result: {playlist_result}")
-            return jsonify({
-                "status": "success",
-                "message": "Playlist generation triggered",
-                "playlist_generated": True if playlist_result else False,
-                "playlist": playlist_result
-            })
-        except Exception as playlist_error:
-            print(f"❌ Playlist generation failed: {playlist_error}")
-            return jsonify({"status": "error", "message": "Playlist generation failed"}), 500
+        # 2. Call the external APIs to get category data
+        location_category = get_location_category_backend(lat, lng)
+        weather_data = get_weather_backend(lat, lng)
+        
+        print(f"🏢 Categorized as: {location_category}")
+        print(f"🌤️ Weather: {weather_data}")
+
+        # 3. Get time context
+        now = datetime.now(timezone.utc)
+        hour = now.hour
+        time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
+        day_of_week_category = now.weekday()
+
+        # 4. Build the complete context object
+        context = {
+            "location_category": location_category,
+            "weather_category": "gloomy" if any(w in weather_data.get('weather', '').lower() for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']) else "nice",
+            "time_of_day_category": time_of_day_category,
+            "day_of_week_category": day_of_week_category
+        }
+
+        # 5. UPDATE the database row with the complete, categorized data
+        supabase.table("user_locations").update({
+            'location_category': context['location_category'],
+            'city': weather_data['city'],
+            'weather': weather_data['weather'],
+            'temperature': weather_data['temperature'],
+            'weather_category': context['weather_category'],
+            'time_of_day_category': context['time_of_day_category'],
+            'day_of_week_category': context['day_of_week_category'],
+            'time_of_day': hour,
+            'day_of_week': now.strftime('%A')
+        }).eq('id', location['id']).execute()
+
+        print("✅ Enriched location record with all categories")
+        
+        # 6. Now, generate the playlist with the complete context
+        print(f"🔄 Generating playlist for context: {context}")
+        playlist_result = generate_playlist_for_user_context(user_id, context)
+        
+        return jsonify({
+            "status": "success",
+            "message": "Playlist generation triggered",
+            "playlist_generated": True if playlist_result else False,
+            "playlist": playlist_result
+        })
 
     except Exception as e:
         print(f"❌ Error in handle_location_update: {e}")
