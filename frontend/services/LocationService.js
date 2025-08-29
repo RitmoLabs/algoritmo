@@ -45,29 +45,27 @@ class LocationService {
   static async updateUserLocation(userId) {
     try {
       console.log('📍 Checking location...');
-      console.log(`🕐 DEBUG: commuteStopTime = ${this.commuteStopTime}, lastKnownCategory = ${this.lastKnownCategory}`); //tbd
+      console.log(`🕐 DEBUG: commuteStopTime = ${this.commuteStopTime}, lastKnownCategory = ${this.lastKnownCategory}`);
       const location = await this.getCurrentLocation();
       if (!location) return;
   
       const { latitude, longitude } = location.coords;
-  
-      if (this.lastKnownLocation) {
-        const distance = this.haversine(this.lastKnownLocation.latitude, this.lastKnownLocation.longitude, latitude, longitude);
-        if (distance < 0.02) {
-          console.log(`📍 User hasn't moved much (${(distance * 1000).toFixed(1)}m), skipping update.`);
-          return;
-        }
-      }
-  
-      console.log('📍 Significant location change detected, updating...');
       
       const speed_mps = location.coords.speed;
-      let finalCategory = "Other"; // Default for stationary
+      let finalCategory = "Other";
+      let shouldUpdateDatabase = false;
       const COMMUTE_GRACE_PERIOD = 5 * 60 * 1000;
 
+      // Check movement for battery optimization
+      const hasMovedSignificantly = this.lastKnownLocation ? 
+        this.haversine(this.lastKnownLocation.latitude, this.lastKnownLocation.longitude, latitude, longitude) >= 0.02 : 
+        true; // Always true for first location
+
+      // Timer logic runs regardless of movement
       if (speed_mps && speed_mps > 8.9) {
         finalCategory = "Commute";
         this.commuteStopTime = null;
+        shouldUpdateDatabase = true;
         console.log(`💨 Speed detected. Setting context to Commute.`);
       } 
       else if (this.lastKnownCategory === "Commute") {
@@ -85,39 +83,47 @@ class LocationService {
         } else {
           this.commuteStopTime = null;
           finalCategory = "Other";
+          shouldUpdateDatabase = true;
           console.log(`🛑 Commute grace period expired. Backend will determine new context.`);
         }
       }
 
-      const now = new Date();
-      const hour = now.getHours();
-      const dayOfWeek = now.getDay();
-      const timeOfDayCategory = (hour >= 4 && hour < 11) ? 'morning' : (hour >= 11 && hour < 18) ? 'afternoon' : 'night';
-      const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      
-      const data = {
-        user_id: userId, 
-        latitude, 
-        longitude,
-        location_category: finalCategory,
-        time_of_day: hour, 
-        time_of_day_category: timeOfDayCategory,
-        day_of_week: dayNames[dayOfWeek], 
-        day_of_week_category: dayOfWeek,
-        timestamp: new Date().toISOString()
-      };
-  
-      const { error } = await supabase.from('user_locations').insert(data);
-  
-      if (error) {
-        console.error('❌ Failed to update user location:', error);
+      // Update database if: category changed OR moved significantly OR first location
+      if (shouldUpdateDatabase || hasMovedSignificantly || !this.lastKnownLocation) {
+        console.log('📍 Updating location...');
+        
+        const now = new Date();
+        const hour = now.getHours();
+        const dayOfWeek = now.getDay();
+        const timeOfDayCategory = (hour >= 4 && hour < 11) ? 'morning' : (hour >= 11 && hour < 18) ? 'afternoon' : 'night';
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        
+        const data = {
+          user_id: userId, 
+          latitude, 
+          longitude,
+          location_category: finalCategory,
+          time_of_day: hour, 
+          time_of_day_category: timeOfDayCategory,
+          day_of_week: dayNames[dayOfWeek], 
+          day_of_week_category: dayOfWeek,
+          timestamp: new Date().toISOString()
+        };
+    
+        const { error } = await supabase.from('user_locations').insert(data);
+    
+        if (error) {
+          console.error('❌ Failed to update user location:', error);
+        } else {
+          console.log('✅ Saved location data successfully');
+          this.lastKnownLocation = { latitude, longitude };
+          await this.triggerPlaylistGeneration(userId);
+        }
+        
+        this.lastKnownCategory = finalCategory;
       } else {
-        console.log('✅ Saved location data successfully');
-        this.lastKnownLocation = { latitude, longitude };
-        await this.triggerPlaylistGeneration(userId);
+        console.log(`📍 No significant change, skipping update`);
       }
-      
-      this.lastKnownCategory = finalCategory;
   
     } catch (error) {
       console.error('❌ Location service error:', error);
