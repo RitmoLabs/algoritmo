@@ -137,7 +137,7 @@ def handle_location_update():
         print(f"📱 Received location update for user: {user_id}")
 
         # 1. Get the raw location record that the app just inserted
-        latest_res = supabase.table("user_locations").select("id, latitude, longitude").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
+        latest_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
 
         if not latest_res.data:
             return jsonify({"message": "No location data found for user"}), 404
@@ -148,25 +148,32 @@ def handle_location_update():
         
         print(f"📍 Processing raw location: {lat}, {lng}")
 
-        # 2. Call the external APIs to get category data
-        location_category = get_location_category_backend(lat, lng)
+        # 2. Get mobile app's category first
+        mobile_category = location.get('location_category', 'Other')
+        
+        # Only use Places API if mobile detected stationary location
+        if mobile_category == "Other":
+            location_category = get_location_category_backend(lat, lng)
+            print(f"Backend refined stationary location to: {location_category}")
+        else:
+            location_category = mobile_category
+            print(f"Using mobile app's movement category: {location_category}")
+            
         weather_data = get_weather_backend(lat, lng)
         
-        print(f"🏢 Categorized as: {location_category}")
+        print(f"🏢 Final category: {location_category}")
         print(f"🌤️ Weather: {weather_data}")
 
-        # 3. Get time context
-        now = datetime.now(timezone.utc)
-        hour = now.hour
-        time_of_day_category = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 18 else "night"
-        day_of_week_category = now.weekday()
+        # 3. Get time context from mobile
+        mobile_time_category = location.get('time_of_day_category', 'afternoon')
+        mobile_day_category = location.get('day_of_week_category', 4)
 
         # 4. Build the complete context object
         context = {
             "location_category": location_category,
             "weather_category": "gloomy" if any(w in weather_data.get('weather', '').lower() for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']) else "nice",
-            "time_of_day_category": time_of_day_category,
-            "day_of_week_category": day_of_week_category
+            "time_of_day_category": mobile_time_category,  # Use mobile app's calculation
+            "day_of_week_category": mobile_day_category    # Use mobile app's calculation
         }
 
         # 5. UPDATE the database row with the complete, categorized data
@@ -178,8 +185,8 @@ def handle_location_update():
             'weather_category': context['weather_category'],
             'time_of_day_category': context['time_of_day_category'],
             'day_of_week_category': context['day_of_week_category'],
-            'time_of_day': hour,
-            'day_of_week': now.strftime('%A')
+            'time_of_day': location.get('time_of_day', 12),  # Use mobile app's hour
+            'day_of_week': location.get('day_of_week', 'Thursday')  # Use mobile app's day name
         }).eq('id', location['id']).execute()
 
         print("✅ Enriched location record with all categories")
