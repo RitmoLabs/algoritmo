@@ -45,6 +45,7 @@ class LocationService {
   static async updateUserLocation(userId) {
     try {
       console.log('📍 Checking location...');
+      console.log(`🕐 DEBUG: commuteStopTime = ${this.commuteStopTime}, lastKnownCategory = ${this.lastKnownCategory}`); //tbd
       const location = await this.getCurrentLocation();
       if (!location) return;
   
@@ -70,13 +71,20 @@ class LocationService {
         console.log(`💨 Speed detected. Setting context to Commute.`);
       } 
       else if (this.lastKnownCategory === "Commute") {
-        if (this.commuteStopTime === null) this.commuteStopTime = Date.now();
+        if (this.commuteStopTime === null) {
+          this.commuteStopTime = Date.now();
+          console.log(`🕐 Starting commute stop timer`);
+        }
+        
+        const elapsed = Date.now() - this.commuteStopTime;
+        console.log(`🕐 Elapsed: ${(elapsed/1000/60).toFixed(1)} minutes`);
         
         if (Date.now() - this.commuteStopTime < COMMUTE_GRACE_PERIOD) {
           finalCategory = "Commute";
           console.log(`🛑 Stopped, but within the 5-minute commute grace period.`);
         } else {
           this.commuteStopTime = null;
+          finalCategory = "Other";
           console.log(`🛑 Commute grace period expired. Backend will determine new context.`);
         }
       }
