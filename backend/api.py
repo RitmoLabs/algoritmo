@@ -7,6 +7,7 @@ import math
 from dotenv import load_dotenv
 from supabase import create_client
 from main import generate_playlist_for_user_context
+import base64
 
 load_dotenv()
 
@@ -16,6 +17,7 @@ supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
 # API Keys for backend location processing
 GOOGLE_PLACES_API_KEY = os.getenv("GOOGLE_PLACES_API_KEY")
 WEATHER_API_KEY = os.getenv("WEATHER_API_KEY")
+SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 
 def haversine(lat1, lon1, lat2, lon2):
     """Calculate distance in km between two lat/lon points"""
@@ -262,3 +264,191 @@ def get_current_playlist(user_id):
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=False)
+
+@app.route('/api/spotify-access-token', methods=['POST'])
+def get_spotify_access_token():
+    """
+    Exchanges a refresh token for a new Spotify access token
+    """
+    try:
+        data = request.json
+        user_id = data.get('user_id')
+        refresh_token = data.get('refresh_token')
+        
+        if not user_id or not refresh_token:
+            return jsonify({'error': 'user_id and refresh_token are required'}), 400
+        
+        # Skip if this is a placeholder token
+        if refresh_token.startswith('MANUAL_') or refresh_token == 'PENDING_REFRESH_TOKEN':
+            return jsonify({'error': 'Invalid refresh token - user needs to reconnect Spotify'}), 400
+        
+        # Prepare Spotify token request
+        client_id = os.getenv('SPOTIFY_CLIENT_ID')
+        client_secret = os.getenv('SPOTIFY_CLIENT_SECRET')
+        
+        if not client_id or not client_secret:
+            return jsonify({'error': 'Spotify credentials not configured'}), 500
+        
+        # Create auth header
+        auth_str = f"{client_id}:{client_secret}"
+        auth_bytes = auth_str.encode("ascii")
+        auth_b64 = base64.b64encode(auth_bytes).decode("ascii")
+        
+        # Request new access token
+        token_url = "https://accounts.spotify.com/api/token"
+        headers = {
+            "Authorization": f"Basic {auth_b64}",
+            "Content-Type": "application/x-www-form-urlencoded"
+        }
+        
+        payload = {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token
+        }
+        
+        response = requests.post(token_url, headers=headers, data=payload)
+        
+        if response.status_code != 200:
+            print(f"Spotify token refresh failed: {response.status_code} {response.text}")
+            return jsonify({'error': 'Failed to refresh Spotify token'}), 400
+        
+        token_data = response.json()
+        access_token = token_data.get('access_token')
+        
+        if not access_token:
+            return jsonify({'error': 'No access token in response'}), 400
+        
+        # If a new refresh token was provided, update it in the database
+        new_refresh_token = token_data.get('refresh_token')
+        if new_refresh_token:
+            print(f"Updating refresh token for user {user_id}")
+            try:
+                supabase.table('active_listeners').update({
+                    'spotify_refresh_token': new_refresh_token
+                }).eq('user_id', user_id).execute()
+            except Exception as e:
+                print(f"Failed to update refresh token: {e}")
+                # Don't fail the whole request for this
+        
+        return jsonify({
+            'access_token': access_token,
+            'expires_in': token_data.get('expires_in', 3600),
+            'token_type': token_data.get('token_type', 'Bearer')
+        })
+        
+    except Exception as e:
+        print(f"Error in get_spotify_access_token: {e}")
+        return jsonify({'error': 'Internal server error'}), 500
+
+
+@app.route('/api/create-spotify-playlist', methods=['POST'])
+def create_spotify_playlist():
+    """
+    Alternative endpoint to create playlist directly on backend if needed
+    """
+    try:
+        data = request.json
+        user_id = data.get('user_id')
+        playlist_id = data.get('playlist_id')
+        
+        if not user_id or not playlist_id:
+            return jsonify({'error': 'user_id and playlist_id are required'}), 400
+        
+        # Get playlist data
+        playlist_result = supabase.table('personalized_playlists').select('*').eq('user_id', user_id).eq('playlist_id', playlist_id).execute()
+        
+        if not playlist_result.data:
+            return jsonify({'error': 'Playlist not found'}), 404
+        
+        playlist = playlist_result.data[0]
+        
+        # Check if already created
+        if playlist.get('created_on_spotify'):
+            return jsonify({
+                'success': True,
+                'spotify_url': playlist.get('spotify_playlist_url'),
+                'message': 'Playlist already exists on Spotify'
+            })
+        
+        # Get refresh token
+        listener_result = supabase.table('active_listeners').select('spotify_refresh_token').eq('user_id', user_id).execute()
+        
+        if not listener_result.data:
+            return jsonify({'error': 'No Spotify connection found'}), 404
+        
+        refresh_token = listener_result.data[0]['spotify_refresh_token']
+        
+        # Get access token
+        token_response = requests.post(f"{request.url_root}api/spotify-access-token", 
+                                     json={'user_id': user_id, 'refresh_token': refresh_token})
+        
+        if token_response.status_code != 200:
+            return jsonify({'error': 'Failed to get Spotify access token'}), 400
+        
+        access_token = token_response.json()['access_token']
+        
+        # Get user's Spotify profile
+        profile_response = requests.get('https://api.spotify.com/v1/me', 
+                                      headers={'Authorization': f'Bearer {access_token}'})
+        
+        if profile_response.status_code != 200:
+            return jsonify({'error': 'Failed to get Spotify profile'}), 400
+        
+        profile = profile_response.json()
+        
+        # Create playlist
+        create_response = requests.post(
+            f"https://api.spotify.com/v1/users/{profile['id']}/playlists",
+            headers={
+                'Authorization': f'Bearer {access_token}',
+                'Content-Type': 'application/json'
+            },
+            json={
+                'name': playlist['playlist_name'],
+                'description': f"Generated by RITMO • {playlist.get('location_category', 'Any location')} • {playlist.get('time_of_day_category', 'Anytime')}",
+                'public': False
+            }
+        )
+        
+        if create_response.status_code != 201:
+            return jsonify({'error': 'Failed to create Spotify playlist'}), 400
+        
+        spotify_playlist = create_response.json()
+        
+        # Get tracks for playlist
+        tracks_result = supabase.table('playlist_songs').select('song_id').eq('playlist_id', playlist_id).eq('user_id', user_id).order('rank').execute()
+        
+        if tracks_result.data:
+            track_uris = [f"spotify:track:{track['song_id']}" for track in tracks_result.data]
+            
+            # Add tracks to playlist
+            add_tracks_response = requests.post(
+                f"https://api.spotify.com/v1/playlists/{spotify_playlist['id']}/tracks",
+                headers={
+                    'Authorization': f'Bearer {access_token}',
+                    'Content-Type': 'application/json'
+                },
+                json={'uris': track_uris}
+            )
+            
+            if add_tracks_response.status_code != 201:
+                print(f"Failed to add tracks to playlist: {add_tracks_response.text}")
+        
+        # Update database
+        supabase.table('personalized_playlists').update({
+            'spotify_playlist_id': spotify_playlist['id'],
+            'spotify_playlist_url': spotify_playlist['external_urls']['spotify'],
+            'created_on_spotify': True,
+            'spotify_creation_error': None
+        }).eq('playlist_id', playlist_id).eq('user_id', user_id).execute()
+        
+        return jsonify({
+            'success': True,
+            'spotify_url': spotify_playlist['external_urls']['spotify'],
+            'spotify_id': spotify_playlist['id'],
+            'message': f"Created \"{spotify_playlist['name']}\" with {len(tracks_result.data if tracks_result.data else [])} tracks"
+        })
+        
+    except Exception as e:
+        print(f"Error creating Spotify playlist: {e}")
+        return jsonify({'error': 'Internal server error'}), 500

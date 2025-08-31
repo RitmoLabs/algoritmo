@@ -1,14 +1,18 @@
-// screens/HomeScreen.js
+// screens/HomeScreen.js - Updated with Spotify integration
 import React, { useEffect, useState } from 'react'
-import { View, Text, ScrollView, StyleSheet, Pressable } from 'react-native'
+import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { supabase } from '../supabase'
+import SpotifyService from '../services/SpotifyService'
+import PlaylistInteractionService from '../services/PlaylistInteractionService'
 
 export default function HomeScreen() {
   const [user, setUser] = useState(null)
   const [greeting, setGreeting] = useState('Good day')
   const [playlists, setPlaylists] = useState([])
   const [loading, setLoading] = useState(true)
+  const [creatingPlaylist, setCreatingPlaylist] = useState({})
 
   useEffect(() => {
     fetchUserAndContext()
@@ -23,7 +27,7 @@ export default function HomeScreen() {
           table: 'personalized_playlists' 
         }, 
         (payload) => {
-          console.log('🎵 New playlist created:', payload.new)
+          console.log('New playlist created:', payload.new)
           // Refresh playlists when new one is created
           fetchUserAndContext()
         }
@@ -138,31 +142,77 @@ export default function HomeScreen() {
     }
   }
 
-  const handlePlaylistClick = async (playlist) => {
+  const handleListenOnSpotify = async (playlist) => {
     try {
-      // Update playlist interaction stats
-      const now = new Date().toISOString()
-      
-      const { error } = await supabase
-        .from('personalized_playlists')
-        .update({
-          was_clicked: true,
-          last_clicked_at: now,
-          times_clicked: (playlist.times_clicked || 0) + 1
-        })
-        .eq('playlist_id', playlist.playlist_id)
+      setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: true }))
 
-      if (error) {
-        console.error('❌ Failed to update playlist stats:', error)
-      } else {
-        console.log('✅ Playlist click tracked')
+      // Track that user is engaging with this playlist
+      await PlaylistInteractionService.trackPlaylistView(user.id, playlist.playlist_id)
+
+      // Check if playlist is already on Spotify
+      if (playlist.created_on_spotify && playlist.spotify_playlist_url) {
+        await Linking.openURL(playlist.spotify_playlist_url)
+        return
       }
 
-      // TODO: Navigate to playlist detail screen or start playing
-      console.log('▶️ Playing playlist:', playlist.playlist_name)
-      
+      // Create playlist on Spotify
+      const result = await SpotifyService.createPlaylistFromRitmo(user.id, playlist.playlist_id)
+
+      if (result.success) {
+        // Track the successful Spotify creation - this is a strong positive signal
+        await PlaylistInteractionService.trackSpotifyCreation(user.id, playlist.playlist_id)
+        
+        Alert.alert(
+          'Playlist Created!',
+          result.message,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { 
+              text: 'Open Spotify', 
+              onPress: () => Linking.openURL(result.spotify_url)
+            }
+          ]
+        )
+
+        // Update local state to reflect the playlist is now on Spotify
+        setPlaylists(prev => prev.map(p => 
+          p.playlist_id === playlist.playlist_id 
+            ? { 
+                ...p, 
+                created_on_spotify: true, 
+                spotify_playlist_url: result.spotify_url,
+                spotify_playlist_id: result.spotify_id 
+              }
+            : p
+        ))
+
+      } else {
+        Alert.alert(
+          'Error Creating Playlist',
+          result.error || 'Failed to create playlist on Spotify. Please check your Spotify connection.',
+          [{ text: 'OK' }]
+        )
+      }
+
     } catch (error) {
-      console.error('❌ Error handling playlist click:', error)
+      console.error('Error creating Spotify playlist:', error)
+      Alert.alert(
+        'Connection Error',
+        'Failed to connect to Spotify. Please make sure you\'re connected to the internet and try again.',
+        [{ text: 'OK' }]
+      )
+    } finally {
+      setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: false }))
+    }
+  }
+
+  const handlePlaylistClick = async (playlist) => {
+    try {
+      // Track playlist interaction for learning system
+      await PlaylistInteractionService.trackPlaylistView(user.id, playlist.playlist_id)
+
+    } catch (error) {
+      console.error('Error handling playlist click:', error)
     }
   }
 
@@ -182,9 +232,9 @@ export default function HomeScreen() {
               We're learning your music taste and context to create the perfect playlists for you.
             </Text>
             <View style={styles.setupSteps}>
-              <Text style={styles.setupStep}>📍 Getting your location</Text>
-              <Text style={styles.setupStep}>🎵 Analyzing your music taste</Text>
-              <Text style={styles.setupStep}>✨ Creating your first playlist</Text>
+              <Text style={styles.setupStep}>Getting your location</Text>
+              <Text style={styles.setupStep}>Analyzing your music taste</Text>
+              <Text style={styles.setupStep}>Creating your first playlist</Text>
             </View>
           </View>
         ) : playlists.length > 0 ? (
@@ -197,16 +247,52 @@ export default function HomeScreen() {
                 style={styles.playlistCard}
                 onPress={() => handlePlaylistClick(playlist)}
               >
-                <Text style={styles.playlistName}>{playlist.playlist_name}</Text>
-                <Text style={styles.playlistContext}>
-                  Score: {playlist.score?.toFixed(1)} • 
-                  Context: {playlist.location_category || 'Any'} • 
-                  {playlist.time_of_day_category || 'Anytime'}
-                </Text>
-                <Text style={styles.playlistStats}>
-                  {playlist.times_clicked || 0} plays • 
-                  Created {new Date(playlist.created_at).toLocaleDateString()}
-                </Text>
+                <View style={styles.playlistHeader}>
+                  <View style={styles.playlistInfo}>
+                    <Text style={styles.playlistName}>{playlist.playlist_name}</Text>
+                    <Text style={styles.playlistContext}>
+                      Score: {playlist.score?.toFixed(1)} • 
+                      Context: {playlist.location_category || 'Any'} • 
+                      {playlist.time_of_day_category || 'Anytime'}
+                    </Text>
+                    <Text style={styles.playlistStats}>
+                      {playlist.times_clicked || 0} plays • 
+                      Created {new Date(playlist.created_at).toLocaleDateString()}
+                    </Text>
+                  </View>
+                  <MaterialCommunityIcons 
+                    name={playlist.created_on_spotify ? "spotify" : "playlist-music"} 
+                    size={24} 
+                    color={playlist.created_on_spotify ? "#1DB954" : "rgba(255, 255, 255, 0.7)"} 
+                  />
+                </View>
+                
+                <Pressable 
+                  style={[
+                    styles.spotifyButton,
+                    playlist.created_on_spotify && styles.spotifyButtonActive
+                  ]}
+                  onPress={(e) => {
+                    e.stopPropagation() // Prevent parent onPress
+                    handleListenOnSpotify(playlist)
+                  }}
+                  disabled={creatingPlaylist[playlist.playlist_id]}
+                >
+                  {creatingPlaylist[playlist.playlist_id] ? (
+                    <Text style={styles.spotifyButtonText}>Creating...</Text>
+                  ) : (
+                    <>
+                      <MaterialCommunityIcons 
+                        name="spotify" 
+                        size={16} 
+                        color="white" 
+                      />
+                      <Text style={styles.spotifyButtonText}>
+                        {playlist.created_on_spotify ? 'Open on Spotify' : 'Listen on Spotify'}
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
               </Pressable>
             ))}
           </>
@@ -300,6 +386,15 @@ const styles = StyleSheet.create({
     padding: 15,
     borderRadius: 8,
   },
+  playlistHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  playlistInfo: {
+    flex: 1,
+  },
   playlistName: {
     color: 'white',
     fontSize: 16,
@@ -314,5 +409,22 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.5)',
     fontSize: 11,
     marginTop: 3,
+  },
+  spotifyButton: {
+    backgroundColor: 'rgba(29, 185, 84, 0.8)',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  spotifyButtonActive: {
+    backgroundColor: '#1DB954',
+  },
+  spotifyButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '600',
   },
 })
