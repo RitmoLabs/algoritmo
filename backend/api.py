@@ -123,6 +123,8 @@ def debug_env():
         "WEATHER_API_KEY": "Present" if os.getenv("WEATHER_API_KEY") else "MISSING",
         "SUPABASE_URL": "Present" if os.getenv("SUPABASE_URL") else "MISSING",
         "SUPABASE_KEY": "Present" if os.getenv("SUPABASE_KEY") else "MISSING",
+        "SPOTIFY_CLIENT_ID": "Present" if os.getenv("SPOTIFY_CLIENT_ID") else "MISSING",
+        "SPOTIFY_CLIENT_SECRET": "Present" if os.getenv("SPOTIFY_CLIENT_SECRET") else "MISSING",
         "google_key_preview": os.getenv("GOOGLE_PLACES_API_KEY", "MISSING")[:10] + "..." if os.getenv("GOOGLE_PLACES_API_KEY") else "MISSING"
     })
 
@@ -260,10 +262,6 @@ def get_current_playlist(user_id):
             
     except Exception as e:
         return jsonify({"error": str(e)}), 500
-
-if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port, debug=False)
 
 @app.route('/api/spotify-access-token', methods=['POST'])
 def get_spotify_access_token():
@@ -452,3 +450,7 @@ def create_spotify_playlist():
     except Exception as e:
         print(f"Error creating Spotify playlist: {e}")
         return jsonify({'error': 'Internal server error'}), 500
+
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=False)
