@@ -1,4 +1,4 @@
-// screens/HomeScreen.js - Updated with Spotify integration
+// screens/HomeScreen.js - Restrictive filtering with debugging
 import React, { useEffect, useState } from 'react'
 import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
@@ -13,6 +13,8 @@ export default function HomeScreen() {
   const [playlists, setPlaylists] = useState([])
   const [loading, setLoading] = useState(true)
   const [creatingPlaylist, setCreatingPlaylist] = useState({})
+  const [currentContext, setCurrentContext] = useState(null)
+  const [debugInfo, setDebugInfo] = useState(null)
 
   useEffect(() => {
     fetchUserAndContext()
@@ -59,24 +61,29 @@ export default function HomeScreen() {
       // Get user's latest context from user_locations
       const { data: locationData, error: locationError } = await supabase
         .from('user_locations')
-        .select('time_of_day_category, weather_category, location_category')
+        .select('time_of_day_category, weather_category, location_category, timestamp')
         .eq('user_id', currentUser.id)
         .order('timestamp', { ascending: false })
         .limit(1)
 
       if (locationError) {
         console.warn('Failed to fetch location context:', locationError.message)
+        setDebugInfo(prev => ({ ...prev, locationError: locationError.message }))
       }
 
+      const context = locationData?.[0]
+      setCurrentContext(context)
+
       // Set greeting based on time of day IN USER'S TIMEZONE
-      const timeOfDay = locationData?.[0]?.time_of_day_category
+      const timeOfDay = context?.time_of_day_category
       setGreeting(getGreeting(timeOfDay, userTimezone))
 
-      // Fetch personalized playlists for current context
-      await fetchPersonalizedPlaylists(currentUser.id, locationData?.[0])
+      // Fetch personalized playlists with restrictive filtering (as intended)
+      await fetchPersonalizedPlaylists(currentUser.id, context)
 
     } catch (error) {
       console.error('Error fetching user context:', error)
+      setDebugInfo(prev => ({ ...prev, contextError: error.message }))
     } finally {
       setLoading(false)
     }
@@ -110,6 +117,46 @@ export default function HomeScreen() {
 
   const fetchPersonalizedPlaylists = async (userId, context) => {
     try {
+      console.log('Fetching playlists for user:', userId)
+      console.log('Current context:', context)
+
+      // First get ALL playlists for this user for debugging
+      const { data: allPlaylists, error: allError } = await supabase
+        .from('personalized_playlists')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+
+      console.log('Total playlists for user:', allPlaylists?.length || 0)
+      
+      if (allError) {
+        console.error('Error fetching all playlists:', allError)
+        setDebugInfo(prev => ({ ...prev, allPlaylistsError: allError.message }))
+        return
+      }
+
+      // Set debug info
+      setDebugInfo({
+        totalPlaylists: allPlaylists?.length || 0,
+        allPlaylistContexts: allPlaylists?.map(p => ({
+          name: p.playlist_name,
+          location: p.location_category,
+          weather: p.weather_category,
+          time: p.time_of_day_category,
+          score: p.score
+        })) || [],
+        currentContext: context
+      })
+
+      if (!context) {
+        console.warn('No current context available')
+        // Show recent playlists as fallback when no context
+        const recentPlaylists = allPlaylists?.slice(0, 3) || []
+        setPlaylists(recentPlaylists)
+        return
+      }
+
+      // Apply RESTRICTIVE filtering - all contexts must match
       let query = supabase
         .from('personalized_playlists')
         .select('*')
@@ -117,28 +164,68 @@ export default function HomeScreen() {
         .order('score', { ascending: false })
         .limit(5)
 
-      // Filter by current context if available
-      if (context) {
-        if (context.location_category) {
-          query = query.eq('location_category', context.location_category)
-        }
-        if (context.weather_category) {
-          query = query.eq('weather_category', context.weather_category)
-        }
-        if (context.time_of_day_category) {
-          query = query.eq('time_of_day_category', context.time_of_day_category)
-        }
+      // Apply exact context matching
+      if (context.location_category) {
+        query = query.eq('location_category', context.location_category)
+      }
+      if (context.weather_category) {
+        query = query.eq('weather_category', context.weather_category)
+      }
+      if (context.time_of_day_category) {
+        query = query.eq('time_of_day_category', context.time_of_day_category)
       }
 
       const { data, error } = await query
 
       if (error) {
-        console.warn('Failed to fetch playlists:', error.message)
+        console.error('Failed to fetch context-filtered playlists:', error)
+        setDebugInfo(prev => ({ ...prev, filteredError: error.message }))
+        // Fallback to recent playlists
+        const recentPlaylists = allPlaylists?.slice(0, 3) || []
+        setPlaylists(recentPlaylists)
       } else {
-        setPlaylists(data || [])
+        console.log('Context-filtered playlists found:', data?.length || 0)
+        
+        if (!data || data.length === 0) {
+          console.warn('NO PLAYLISTS FOUND for current context - this indicates a problem!')
+          console.warn('Expected: playlist should exist for context:', context)
+          
+          // This is the key issue - playlist should exist but doesn't
+          // Trigger playlist creation by calling your backend
+          await triggerPlaylistCreation(userId)
+          
+          // For now, show recent playlists as fallback
+          const recentPlaylists = allPlaylists?.slice(0, 3) || []
+          setPlaylists(recentPlaylists)
+        } else {
+          setPlaylists(data)
+        }
       }
+
     } catch (error) {
       console.error('Error fetching playlists:', error)
+      setDebugInfo(prev => ({ ...prev, fetchError: error.message }))
+    }
+  }
+
+  const triggerPlaylistCreation = async (userId) => {
+    try {
+      console.log('Manually triggering playlist creation for missing context...')
+      const response = await fetch('https://ritmo-api.onrender.com/api/location-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId })
+      })
+      const result = await response.json()
+      console.log('Manual trigger response:', result)
+      
+      // Wait a moment then refresh
+      setTimeout(() => {
+        fetchUserAndContext()
+      }, 2000)
+      
+    } catch (error) {
+      console.error('Failed to trigger playlist creation:', error)
     }
   }
 
@@ -225,6 +312,28 @@ export default function HomeScreen() {
           {greeting}, {displayName}
         </Text>
 
+        {/* Debug info - shows context and playlist matching */}
+        {__DEV__ && debugInfo && (
+          <Pressable 
+            style={styles.debugContainer}
+            onPress={() => {
+              Alert.alert(
+                'Debug Info',
+                `Current Context: ${JSON.stringify(debugInfo.currentContext, null, 2)}\n\nTotal Playlists: ${debugInfo.totalPlaylists}\n\nAll Contexts: ${JSON.stringify(debugInfo.allPlaylistContexts, null, 2)}`,
+                [{ text: 'OK' }]
+              )
+            }}
+          >
+            <Text style={styles.debugText}>
+              Context: {debugInfo.currentContext?.location_category} • {debugInfo.currentContext?.weather_category} • {debugInfo.currentContext?.time_of_day_category}
+            </Text>
+            <Text style={styles.debugText}>
+              Total playlists: {debugInfo.totalPlaylists} • Showing: {playlists.length}
+            </Text>
+            <Text style={styles.debugTextSmall}>Tap for full debug info</Text>
+          </Pressable>
+        )}
+
         {loading ? (
           <View style={styles.setupContainer}>
             <Text style={styles.setupTitle}>Setting up your vibe...</Text>
@@ -298,10 +407,21 @@ export default function HomeScreen() {
           </>
         ) : (
           <View style={styles.noPlaylistsContainer}>
-            <Text style={styles.noPlaylistsTitle}>Welcome to RITMO!</Text>
+            <MaterialCommunityIcons name="playlist-plus" size={80} color="rgba(255, 255, 255, 0.3)" />
+            <Text style={styles.noPlaylistsTitle}>Creating your playlist...</Text>
             <Text style={styles.noPlaylistsText}>
-              We're learning about your music taste. Keep listening to Spotify and we'll create amazing contextual playlists for you.
+              We detected a context change and are generating the perfect playlist for your current situation.
             </Text>
+            <Pressable 
+              style={styles.refreshButton}
+              onPress={() => {
+                setLoading(true)
+                fetchUserAndContext()
+              }}
+            >
+              <MaterialCommunityIcons name="refresh" size={16} color="white" />
+              <Text style={styles.refreshButtonText}>Refresh</Text>
+            </Pressable>
           </View>
         )}
       </ScrollView>
@@ -323,6 +443,26 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: 'white',
     marginBottom: 20,
+  },
+  debugContainer: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    marginHorizontal: 10,
+    marginBottom: 10,
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  debugText: {
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.7)',
+    marginBottom: 2,
+  },
+  debugTextSmall: {
+    fontSize: 10,
+    color: 'rgba(255, 255, 255, 0.5)',
+    fontStyle: 'italic',
+    marginTop: 4,
   },
   sectionTitle: {
     marginLeft: 10,
@@ -369,6 +509,7 @@ const styles = StyleSheet.create({
     color: 'white',
     marginBottom: 16,
     textAlign: 'center',
+    marginTop: 20,
   },
   noPlaylistsText: {
     marginLeft: 10,
@@ -376,8 +517,22 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: 'rgba(255, 255, 255, 0.7)',
     textAlign: 'center',
-    marginTop: 50,
     lineHeight: 24,
+    marginBottom: 30,
+  },
+  refreshButton: {
+    backgroundColor: 'rgba(29, 185, 84, 0.8)',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  refreshButtonText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '600',
   },
   playlistCard: {
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
