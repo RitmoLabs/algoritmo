@@ -1,6 +1,6 @@
-// screens/HomeScreen.js - Restrictive filtering with debugging
+// screens/HomeScreen.js - With playlist covers and no dev debugging
 import React, { useEffect, useState } from 'react'
-import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking } from 'react-native'
+import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking, Image } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { supabase } from '../supabase'
@@ -14,7 +14,6 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true)
   const [creatingPlaylist, setCreatingPlaylist] = useState({})
   const [currentContext, setCurrentContext] = useState(null)
-  const [debugInfo, setDebugInfo] = useState(null)
 
   useEffect(() => {
     fetchUserAndContext()
@@ -68,7 +67,6 @@ export default function HomeScreen() {
 
       if (locationError) {
         console.warn('Failed to fetch location context:', locationError.message)
-        setDebugInfo(prev => ({ ...prev, locationError: locationError.message }))
       }
 
       const context = locationData?.[0]
@@ -78,12 +76,11 @@ export default function HomeScreen() {
       const timeOfDay = context?.time_of_day_category
       setGreeting(getGreeting(timeOfDay, userTimezone))
 
-      // Fetch personalized playlists with restrictive filtering (as intended)
+      // Fetch personalized playlists with restrictive filtering
       await fetchPersonalizedPlaylists(currentUser.id, context)
 
     } catch (error) {
       console.error('Error fetching user context:', error)
-      setDebugInfo(prev => ({ ...prev, contextError: error.message }))
     } finally {
       setLoading(false)
     }
@@ -120,7 +117,7 @@ export default function HomeScreen() {
       console.log('Fetching playlists for user:', userId)
       console.log('Current context:', context)
 
-      // First get ALL playlists for this user for debugging
+      // First get ALL playlists for this user for fallback
       const { data: allPlaylists, error: allError } = await supabase
         .from('personalized_playlists')
         .select('*')
@@ -131,28 +128,15 @@ export default function HomeScreen() {
       
       if (allError) {
         console.error('Error fetching all playlists:', allError)
-        setDebugInfo(prev => ({ ...prev, allPlaylistsError: allError.message }))
         return
       }
-
-      // Set debug info
-      setDebugInfo({
-        totalPlaylists: allPlaylists?.length || 0,
-        allPlaylistContexts: allPlaylists?.map(p => ({
-          name: p.playlist_name,
-          location: p.location_category,
-          weather: p.weather_category,
-          time: p.time_of_day_category,
-          score: p.score
-        })) || [],
-        currentContext: context
-      })
 
       if (!context) {
         console.warn('No current context available')
         // Show recent playlists as fallback when no context
         const recentPlaylists = allPlaylists?.slice(0, 3) || []
-        setPlaylists(recentPlaylists)
+        const playlistsWithCovers = await addCoverImages(recentPlaylists)
+        setPlaylists(playlistsWithCovers)
         return
       }
 
@@ -179,33 +163,61 @@ export default function HomeScreen() {
 
       if (error) {
         console.error('Failed to fetch context-filtered playlists:', error)
-        setDebugInfo(prev => ({ ...prev, filteredError: error.message }))
         // Fallback to recent playlists
         const recentPlaylists = allPlaylists?.slice(0, 3) || []
-        setPlaylists(recentPlaylists)
+        const playlistsWithCovers = await addCoverImages(recentPlaylists)
+        setPlaylists(playlistsWithCovers)
       } else {
         console.log('Context-filtered playlists found:', data?.length || 0)
         
         if (!data || data.length === 0) {
-          console.warn('NO PLAYLISTS FOUND for current context - this indicates a problem!')
-          console.warn('Expected: playlist should exist for context:', context)
+          console.warn('NO PLAYLISTS FOUND for current context - triggering creation')
           
-          // This is the key issue - playlist should exist but doesn't
           // Trigger playlist creation by calling your backend
           await triggerPlaylistCreation(userId)
           
           // For now, show recent playlists as fallback
           const recentPlaylists = allPlaylists?.slice(0, 3) || []
-          setPlaylists(recentPlaylists)
+          const playlistsWithCovers = await addCoverImages(recentPlaylists)
+          setPlaylists(playlistsWithCovers)
         } else {
-          setPlaylists(data)
+          const playlistsWithCovers = await addCoverImages(data)
+          setPlaylists(playlistsWithCovers)
         }
       }
 
     } catch (error) {
       console.error('Error fetching playlists:', error)
-      setDebugInfo(prev => ({ ...prev, fetchError: error.message }))
     }
+  }
+
+  const addCoverImages = async (playlists) => {
+    return await Promise.all(playlists.map(async (playlist) => {
+      try {
+        // Generate cover from first few songs in playlist
+        const { data: songs, error } = await supabase
+          .from('playlist_songs')
+          .select('song_id')
+          .eq('playlist_id', playlist.playlist_id)
+          .eq('user_id', playlist.user_id)
+          .order('rank', { ascending: true })
+          .limit(1)
+
+        if (songs && songs.length > 0) {
+          // Use Spotify's track image as playlist cover
+          const coverUrl = `https://i.scdn.co/image/${songs[0].song_id.replace('spotify:track:', '')}`
+          return {
+            ...playlist,
+            cover_image: coverUrl
+          }
+        }
+
+        return playlist
+      } catch (error) {
+        console.warn('Failed to get cover for playlist:', playlist.playlist_id)
+        return playlist
+      }
+    }))
   }
 
   const triggerPlaylistCreation = async (userId) => {
@@ -312,28 +324,6 @@ export default function HomeScreen() {
           {greeting}, {displayName}
         </Text>
 
-        {/* Debug info - shows context and playlist matching */}
-        {__DEV__ && debugInfo && (
-          <Pressable 
-            style={styles.debugContainer}
-            onPress={() => {
-              Alert.alert(
-                'Debug Info',
-                `Current Context: ${JSON.stringify(debugInfo.currentContext, null, 2)}\n\nTotal Playlists: ${debugInfo.totalPlaylists}\n\nAll Contexts: ${JSON.stringify(debugInfo.allPlaylistContexts, null, 2)}`,
-                [{ text: 'OK' }]
-              )
-            }}
-          >
-            <Text style={styles.debugText}>
-              Context: {debugInfo.currentContext?.location_category} • {debugInfo.currentContext?.weather_category} • {debugInfo.currentContext?.time_of_day_category}
-            </Text>
-            <Text style={styles.debugText}>
-              Total playlists: {debugInfo.totalPlaylists} • Showing: {playlists.length}
-            </Text>
-            <Text style={styles.debugTextSmall}>Tap for full debug info</Text>
-          </Pressable>
-        )}
-
         {loading ? (
           <View style={styles.setupContainer}>
             <Text style={styles.setupTitle}>Setting up your vibe...</Text>
@@ -356,24 +346,41 @@ export default function HomeScreen() {
                 style={styles.playlistCard}
                 onPress={() => handlePlaylistClick(playlist)}
               >
-                <View style={styles.playlistHeader}>
+                <View style={styles.playlistContent}>
+                  {playlist.cover_image ? (
+                    <Image 
+                      source={{ uri: playlist.cover_image }} 
+                      style={styles.playlistCover}
+                      defaultSource={require('../assets/images/logo.png')}
+                    />
+                  ) : (
+                    <View style={styles.playlistCoverPlaceholder}>
+                      <MaterialCommunityIcons 
+                        name="music-note" 
+                        size={40} 
+                        color="rgba(255, 255, 255, 0.3)" 
+                      />
+                    </View>
+                  )}
+                  
                   <View style={styles.playlistInfo}>
-                    <Text style={styles.playlistName}>{playlist.playlist_name}</Text>
+                    <View style={styles.playlistHeader}>
+                      <Text style={styles.playlistName}>{playlist.playlist_name}</Text>
+                      <MaterialCommunityIcons 
+                        name={playlist.created_on_spotify ? "spotify" : "playlist-music"} 
+                        size={20} 
+                        color={playlist.created_on_spotify ? "#1DB954" : "rgba(255, 255, 255, 0.7)"} 
+                      />
+                    </View>
+                    
                     <Text style={styles.playlistContext}>
-                      Score: {playlist.score?.toFixed(1)} • 
-                      Context: {playlist.location_category || 'Any'} • 
-                      {playlist.time_of_day_category || 'Anytime'}
+                      {playlist.location_category || 'Any'} • {playlist.time_of_day_category || 'Anytime'}
                     </Text>
+                    
                     <Text style={styles.playlistStats}>
-                      {playlist.times_clicked || 0} plays • 
-                      Created {new Date(playlist.created_at).toLocaleDateString()}
+                      Score: {playlist.score?.toFixed(1)} • {playlist.times_clicked || 0} plays
                     </Text>
                   </View>
-                  <MaterialCommunityIcons 
-                    name={playlist.created_on_spotify ? "spotify" : "playlist-music"} 
-                    size={24} 
-                    color={playlist.created_on_spotify ? "#1DB954" : "rgba(255, 255, 255, 0.7)"} 
-                  />
                 </View>
                 
                 <Pressable 
@@ -443,26 +450,6 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: 'white',
     marginBottom: 20,
-  },
-  debugContainer: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    marginHorizontal: 10,
-    marginBottom: 10,
-    padding: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  debugText: {
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.7)',
-    marginBottom: 2,
-  },
-  debugTextSmall: {
-    fontSize: 10,
-    color: 'rgba(255, 255, 255, 0.5)',
-    fontStyle: 'italic',
-    marginTop: 4,
   },
   sectionTitle: {
     marginLeft: 10,
@@ -537,49 +524,71 @@ const styles = StyleSheet.create({
   playlistCard: {
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
     marginHorizontal: 10,
-    marginBottom: 10,
+    marginBottom: 15,
     padding: 15,
+    borderRadius: 12,
+  },
+  playlistContent: {
+    flexDirection: 'row',
+    marginBottom: 15,
+  },
+  playlistCover: {
+    width: 80,
+    height: 80,
     borderRadius: 8,
+    marginRight: 15,
+  },
+  playlistCoverPlaceholder: {
+    width: 80,
+    height: 80,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 15,
+  },
+  playlistInfo: {
+    flex: 1,
+    justifyContent: 'center',
   },
   playlistHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  playlistInfo: {
-    flex: 1,
+    alignItems: 'center',
+    marginBottom: 8,
   },
   playlistName: {
     color: 'white',
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '600',
-    marginBottom: 5,
+    flex: 1,
+    marginRight: 10,
   },
   playlistContext: {
     color: 'rgba(255, 255, 255, 0.7)',
-    fontSize: 12,
+    fontSize: 14,
+    marginBottom: 4,
   },
   playlistStats: {
     color: 'rgba(255, 255, 255, 0.5)',
-    fontSize: 11,
-    marginTop: 3,
+    fontSize: 12,
   },
   spotifyButton: {
     backgroundColor: 'rgba(29, 185, 84, 0.8)',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 25,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
+    gap: 8,
   },
   spotifyButtonActive: {
     backgroundColor: '#1DB954',
   },
   spotifyButtonText: {
     color: 'white',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '600',
   },
 })
