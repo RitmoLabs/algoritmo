@@ -116,21 +116,21 @@ export default function HomeScreen() {
     try {
       console.log('Fetching playlists for user:', userId)
       console.log('Current context:', context)
-
+  
       // First get ALL playlists for this user for fallback
       const { data: allPlaylists, error: allError } = await supabase
         .from('personalized_playlists')
         .select('*')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
-
+  
       console.log('Total playlists for user:', allPlaylists?.length || 0)
       
       if (allError) {
         console.error('Error fetching all playlists:', allError)
         return
       }
-
+  
       if (!context) {
         console.warn('No current context available')
         // Show recent playlists as fallback when no context
@@ -139,15 +139,13 @@ export default function HomeScreen() {
         setPlaylists(playlistsWithCovers)
         return
       }
-
+  
       // Apply RESTRICTIVE filtering - all contexts must match
       let query = supabase
         .from('personalized_playlists')
         .select('*')
         .eq('user_id', userId)
-        .order('score', { ascending: false })
-        .limit(5)
-
+  
       // Apply exact context matching
       if (context.location_category) {
         query = query.eq('location_category', context.location_category)
@@ -158,9 +156,12 @@ export default function HomeScreen() {
       if (context.time_of_day_category) {
         query = query.eq('time_of_day_category', context.time_of_day_category)
       }
-
+  
+      // Order by newest first and limit to 5
+      query = query.order('created_at', { ascending: false }).limit(5)
+  
       const { data, error } = await query
-
+  
       if (error) {
         console.error('Failed to fetch context-filtered playlists:', error)
         // Fallback to recent playlists
@@ -185,7 +186,7 @@ export default function HomeScreen() {
           setPlaylists(playlistsWithCovers)
         }
       }
-
+  
     } catch (error) {
       console.error('Error fetching playlists:', error)
     }
