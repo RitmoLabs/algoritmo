@@ -35,12 +35,14 @@ export default function HomeScreen() {
           table: 'personalized_playlists' 
         }, 
         (payload) => {
-          console.log('New playlist created:', payload.new)
+          console.log('🔔 Real-time: New playlist created:', payload.new)
           // Refresh playlists when new one is created
           fetchUserAndContext()
         }
       )
-      .subscribe()
+      .subscribe((status) => {
+        console.log('📋 Playlist subscription status:', status)
+      })
 
     return () => {
       testChannel.unsubscribe()
