@@ -16,6 +16,13 @@ export default function HomeScreen() {
   const [currentContext, setCurrentContext] = useState(null)
 
   useEffect(() => {
+    // Test real-time connection
+    const testChannel = supabase
+      .channel('test')
+      .subscribe((status) => {
+        console.log('Real-time connection status:', status)
+      })
+
     fetchUserAndContext()
     
     // Set up real-time listener for new playlists
@@ -36,6 +43,7 @@ export default function HomeScreen() {
       .subscribe()
 
     return () => {
+      testChannel.unsubscribe()
       subscription.unsubscribe()
     }
   }, [])
