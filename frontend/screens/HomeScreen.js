@@ -1,6 +1,6 @@
-// screens/HomeScreen.js - With playlist covers and no dev debugging
+// screens/HomeScreen.js - With playlist covers and smart polling
 import React, { useEffect, useState } from 'react'
-import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking, Image } from 'react-native'
+import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking, Image, AppState } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { supabase } from '../supabase'
@@ -16,37 +16,40 @@ export default function HomeScreen() {
   const [currentContext, setCurrentContext] = useState(null)
 
   useEffect(() => {
-    // Test real-time connection
-    const testChannel = supabase
-      .channel('test')
-      .subscribe((status) => {
-        console.log('Real-time connection status:', status)
-      })
-
     fetchUserAndContext()
     
-    // Set up real-time listener for new playlists
-    const subscription = supabase
-      .channel('playlist_updates')
-      .on('postgres_changes', 
-        { 
-          event: 'INSERT', 
-          schema: 'public', 
-          table: 'personalized_playlists' 
-        }, 
-        (payload) => {
-          console.log('🔔 Real-time: New playlist created:', payload.new)
-          // Refresh playlists when new one is created
+    // Smart polling - only when app is active
+    let pollInterval = null
+    
+    const handleAppStateChange = (nextAppState) => {
+      if (nextAppState === 'active') {
+        // Start polling when app becomes active
+        pollInterval = setInterval(() => {
           fetchUserAndContext()
+        }, 60000) // Every minute
+      } else {
+        // Stop polling when app goes to background
+        if (pollInterval) {
+          clearInterval(pollInterval)
+          pollInterval = null
         }
-      )
-      .subscribe((status) => {
-        console.log('📋 Playlist subscription status:', status)
-      })
+      }
+    }
+
+    // Start polling immediately if app is active
+    if (AppState.currentState === 'active') {
+      pollInterval = setInterval(() => {
+        fetchUserAndContext()
+      }, 60000)
+    }
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange)
 
     return () => {
-      testChannel.unsubscribe()
-      subscription.unsubscribe()
+      if (pollInterval) {
+        clearInterval(pollInterval)
+      }
+      subscription?.remove()
     }
   }, [])
 
@@ -144,7 +147,7 @@ export default function HomeScreen() {
       if (!context) {
         console.warn('No current context available')
         // Show recent playlists as fallback when no context
-        const recentPlaylists = allPlaylists?.slice(0, 3) || []
+        const recentPlaylists = allPlaylists?.slice(0, 1) || []
         const playlistsWithCovers = await addCoverImages(recentPlaylists)
         setPlaylists(playlistsWithCovers)
         return
@@ -167,15 +170,15 @@ export default function HomeScreen() {
         query = query.eq('time_of_day_category', context.time_of_day_category)
       }
   
-      // Order by newest first and limit to 5
-      query = query.order('created_at', { ascending: false }).limit(5)
+      // Order by newest first and limit to 1 playlist
+      query = query.order('created_at', { ascending: false }).limit(1)
   
       const { data, error } = await query
   
       if (error) {
         console.error('Failed to fetch context-filtered playlists:', error)
         // Fallback to recent playlists
-        const recentPlaylists = allPlaylists?.slice(0, 3) || []
+        const recentPlaylists = allPlaylists?.slice(0, 1) || []
         const playlistsWithCovers = await addCoverImages(recentPlaylists)
         setPlaylists(playlistsWithCovers)
       } else {
@@ -188,7 +191,7 @@ export default function HomeScreen() {
           await triggerPlaylistCreation(userId)
           
           // For now, show recent playlists as fallback
-          const recentPlaylists = allPlaylists?.slice(0, 3) || []
+          const recentPlaylists = allPlaylists?.slice(0, 1) || []
           const playlistsWithCovers = await addCoverImages(recentPlaylists)
           setPlaylists(playlistsWithCovers)
         } else {
@@ -250,12 +253,6 @@ export default function HomeScreen() {
     } catch (error) {
       console.error('Failed to trigger playlist creation:', error)
     }
-  }
-
-  const handleRefresh = () => {
-    console.log('🔄 Manual refresh triggered')
-    setLoading(true)
-    fetchUserAndContext()
   }
 
   const handleListenOnSpotify = async (playlist) => {
@@ -340,14 +337,6 @@ export default function HomeScreen() {
         <Text style={styles.greeting}>
           {greeting}, {displayName}
         </Text>
-
-        <Pressable 
-          style={styles.refreshButton}
-          onPress={handleRefresh}
-        >
-          <MaterialCommunityIcons name="refresh" size={16} color="white" />
-          <Text style={styles.refreshButtonText}>Refresh Playlists</Text>
-        </Pressable>
 
         {loading ? (
           <View style={styles.setupContainer}>
@@ -540,8 +529,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginHorizontal: 10,
-    marginBottom: 20,
   },
   refreshButtonText: {
     color: 'white',
