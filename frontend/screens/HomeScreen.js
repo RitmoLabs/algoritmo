@@ -242,6 +242,12 @@ export default function HomeScreen() {
     }
   }
 
+  const handleRefresh = () => {
+    console.log('🔄 Manual refresh triggered')
+    setLoading(true)
+    fetchUserAndContext()
+  }
+
   const handleListenOnSpotify = async (playlist) => {
     try {
       setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: true }))
@@ -324,6 +330,14 @@ export default function HomeScreen() {
         <Text style={styles.greeting}>
           {greeting}, {displayName}
         </Text>
+
+        <Pressable 
+          style={styles.refreshButton}
+          onPress={handleRefresh}
+        >
+          <MaterialCommunityIcons name="refresh" size={16} color="white" />
+          <Text style={styles.refreshButtonText}>Refresh Playlists</Text>
+        </Pressable>
 
         {loading ? (
           <View style={styles.setupContainer}>
@@ -516,6 +530,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    marginHorizontal: 10,
+    marginBottom: 20,
   },
   refreshButtonText: {
     color: 'white',
