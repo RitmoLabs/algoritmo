@@ -259,9 +259,6 @@ export default function HomeScreen() {
     try {
       setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: true }))
 
-      // Track that user is engaging with this playlist
-      await PlaylistInteractionService.trackPlaylistView(user.id, playlist.playlist_id)
-
       // Check if playlist is already on Spotify
       if (playlist.created_on_spotify && playlist.spotify_playlist_url) {
         await Linking.openURL(playlist.spotify_playlist_url)
@@ -319,16 +316,6 @@ export default function HomeScreen() {
     }
   }
 
-  const handlePlaylistClick = async (playlist) => {
-    try {
-      // Track playlist interaction for learning system
-      await PlaylistInteractionService.trackPlaylistView(user.id, playlist.playlist_id)
-
-    } catch (error) {
-      console.error('Error handling playlist click:', error)
-    }
-  }
-
   const displayName = user?.user_metadata?.full_name || 'there'
 
   return (
@@ -355,10 +342,9 @@ export default function HomeScreen() {
             <Text style={styles.sectionTitle}>Recommended for you</Text>
             
             {playlists.map((playlist) => (
-              <Pressable 
+              <View 
                 key={playlist.playlist_id} 
                 style={styles.playlistCard}
-                onPress={() => handlePlaylistClick(playlist)}
               >
                 <View style={styles.playlistContent}>
                   {playlist.cover_image ? (
@@ -423,7 +409,7 @@ export default function HomeScreen() {
                     </>
                   )}
                 </Pressable>
-              </Pressable>
+              </View>
             ))}
           </>
         ) : (
