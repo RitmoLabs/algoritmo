@@ -1,20 +1,16 @@
 import os
 import requests
-import json
-import random
 import time
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from supabase import create_client, Client
 from typing import List, Dict
-import re
 
 # --- SETUP ---
 load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
 SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 
@@ -31,41 +27,36 @@ def get_spotify_token() -> str:
     response.raise_for_status()
     return response.json().get("access_token")
 
-# --- POOL 1: Get playlists to update (last 24h) ---
-def get_playlists_to_update() -> List[Dict]:
-    cutoff = (datetime.utcnow() - timedelta(hours=24)).isoformat()
+# --- Get playlists to update (only exported ones) ---
+def get_exported_playlists_to_update() -> List[Dict]:
+    """Get playlists that users have exported to Spotify - these are worth updating"""
     res = (
         supabase
         .table("personalized_playlists")
-        .select(
-            "playlist_id, user_id, location_category, weather_category, "
-            "time_of_day_category, day_of_week_category"
-        )
-        .gte("created_at", cutoff)
-        .or_(f"last_updated.gte.{cutoff}")
+        .select("playlist_id, user_id, location_category, weather_category, time_of_day_category, day_of_week_category, spotify_playlist_id")
+        .eq("created_on_spotify", True)
         .execute()
     )
     playlists = res.data or []
-    print(f"🔍 Found {len(playlists)} playlists to update since {cutoff} UTC")
+    print(f"📀 Found {len(playlists)} exported playlists to update")
     return playlists
 
-# --- POOL 1: Context-weighted top songs --
-def get_top_songs_bucketed(supabase_client, user_id, context, top_n=20):
-    # 1) Pull all relevant weight columns for this user
+# --- Context-weighted top songs ---
+def get_top_songs_for_context(supabase_client, user_id, context, limit=30):
+    """Get top-weighted songs for this specific context"""
     cols = [
         "song_id", "song_name", "artist",
-        # day‐of‐week weights (m,t,w,r,f,s,u)
-        "m_weight", "t_weight", "w_weight", "r_weight",
-        "f_weight", "s_weight", "u_weight",
-        # weather
+        # day weights
+        "m_weight", "t_weight", "w_weight", "r_weight", "f_weight", "s_weight", "u_weight",
+        # weather weights
         "nice_weight", "gloomy_weight", "cold_weight",
-        # time‐of‐day
+        # time weights  
         "morning_weight", "afternoon_weight", "night_weight",
-        # location
-        "home_weight", "gym_weight", "commute_weight",
-        "work_weight", "school_weight", "cafe_weight",
-        "library_weight", "other_weight"
+        # location weights
+        "home_weight", "gym_weight", "commute_weight", "work_weight", 
+        "school_weight", "cafe_weight", "library_weight", "other_weight"
     ]
+    
     res = (
         supabase_client
         .table("songs")
@@ -75,374 +66,228 @@ def get_top_songs_bucketed(supabase_client, user_id, context, top_n=20):
     )
     songs = res.data or []
 
-    # 1) Define maps for each dimension:
+    # Weight mapping
     location_map = {
-        "home":     "home_weight",
-        "gym":      "gym_weight",
-        "commute":  "commute_weight",
-        "work":     "work_weight",
-        "school":   "school_weight",
-        "cafe":     "cafe_weight",
-        "library":  "library_weight",
-        "other":    "other_weight",
+        "home": "home_weight", "gym": "gym_weight", "commute": "commute_weight",
+        "work": "work_weight", "school": "school_weight", "cafe": "cafe_weight",
+        "library": "library_weight", "other": "other_weight"
     }
+    weather_map = {"nice": "nice_weight", "gloomy": "gloomy_weight", "cold": "cold_weight"}
+    time_map = {"morning": "morning_weight", "afternoon": "afternoon_weight", "night": "night_weight"}
+    day_map = {1: "m_weight", 2: "t_weight", 3: "w_weight", 4: "r_weight", 5: "f_weight", 6: "s_weight", 0: "u_weight"}
 
-    weather_map = {
-    "nice":   "nice_weight",
-    "gloomy": "gloomy_weight",
-    "cold":   "cold_weight",
-    # if you have an “unknown” bucket, map that too
-    }
-
-    time_map = {
-    "morning":   "morning_weight",
-    "afternoon": "afternoon_weight",
-    "night":     "night_weight",
-    }
-
-    day_map = {
-     1: "m_weight", 2: "t_weight", 3: "w_weight", 4: "r_weight",
-     5: "f_weight", 6: "s_weight", 0: "u_weight",
-    }
-
-    # 2) Pull out your raw context:
-    loc  = context["location_category"].lower()
-    wthr = context["weather_category"].lower().replace(" ", "_")
-    tod  = context["time_of_day_category"].lower()
+    # Extract context
+    loc = context["location_category"].lower()
+    wthr = context["weather_category"].lower()
+    tod = context["time_of_day_category"].lower()
     dow_idx = int(context["day_of_week_category"])
 
-    # 3) Build keys from those maps:
-    keys = [
-        location_map.get(loc,    None),
-        weather_map.get(wthr,    None),
-        time_map.get(tod,        None),
-        day_map.get(dow_idx,     None)
+    # Get relevant weight keys
+    weight_keys = [
+        location_map.get(loc),
+        weather_map.get(wthr),
+        time_map.get(tod),
+        day_map.get(dow_idx)
     ]
-    # filter out any None just in case
-    keys = [k for k in keys if k]
+    weight_keys = [k for k in weight_keys if k]
 
-    # 4) Then compute match_count & sum_weight using these guaranteed-valid keys:
-    for s in songs:
-        vals = [(s.get(k) or 0) for k in keys]
-        s["match_count"] = sum(1 for v in vals if v > 0)
-        s["sum_weight"]  = sum(vals)
+    # Calculate context scores
+    for song in songs:
+        weights = [song.get(key, 0) for key in weight_keys]
+        song["context_score"] = sum(weights)
+        song["context_match_count"] = sum(1 for w in weights if w > 0)
 
-    # 4) Build buckets
-    buckets = {
-        4: [s for s in songs if s["match_count"] == 4],
-        3: [s for s in songs if s["match_count"] == 3],
-        2: [s for s in songs if s["match_count"] == 2],
-        1: [s for s in songs if s["match_count"] == 1],
+    # Sort by context score (highest first)
+    songs.sort(key=lambda s: (s["context_score"], s["context_match_count"]), reverse=True)
+    
+    return songs[:limit]
+
+# --- Get Spotify recommendations ---
+def get_spotify_recommendations(seed_tracks: List[str], token: str, limit: int = 10) -> List[Dict]:
+    """Get recommendations from Spotify based on seed tracks"""
+    if not seed_tracks:
+        return []
+    
+    # Spotify API allows max 5 seed tracks
+    seeds = seed_tracks[:5]
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    params = {
+        "seed_tracks": ",".join(seeds),
+        "limit": limit,
+        "market": "US"
     }
-    # sort each bucket by sum_weight desc
-    for n in buckets:
-        buckets[n].sort(key=lambda s: s["sum_weight"], reverse=True)
-
-    # 5) Pull top_n, filling from bucket 4 → 3 → 2 → 1
-    result = []
-    for match_rank in (4, 3, 2, 1):
-        needed = top_n - len(result)
-        if needed <= 0:
-            break
-        result.extend(buckets[match_rank][:needed])
-
-    return result
-
-# --- POOL 2: Build prompt and query Groq ---
-def build_prompt(context: Dict, top_songs: List[Dict]) -> str:
-    song_list = "\n".join([f"- '{s['song_name']}' by {s['artist']}" for s in top_songs])
-    return f"""
-You are a music expert. Based on these songs the user previously enjoyed:
-{song_list}
-
-Suggest exactly 30 new songs that are similar by lyrics/theme or audio/mood/genre.
-Focus on suggesting the same or similar artists.  Note the tempo/tone of the songs they previously enjoyed.
-For example, Why would I listen to a hip hop song or upbeat pop song when slow, moody songs fill the list of songs the user previously enjoyed?
-Return only a JSON object with keys: recommended_songs, dominant_commonality, reason.
-"""
-
-def query_groq(prompt: str) -> Dict:
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type":  "application/json"
-    }
-    payload = {
-        "model":    "llama3-70b-8192",
-        "messages": [{"role":"user","content":prompt}]
-    }
-
-    res = requests.post(url, json=payload, headers=headers)
-    res.raise_for_status()
-    raw = res.json()
-    content = raw["choices"][0]["message"]["content"]
-
-    # strip markdown fences
-    if "```" in content:
-        parts = content.split("```")
-        content = parts[1] if len(parts) > 1 else content
-
-    # find and extract the first balanced JSON object
-    start = content.find("{")
-    if start < 0:
-        print("❌ No JSON object found in Groq response.")
-        print(content)
-        return {}
-
-    brace_level = 0
-    end = start
-    for i, ch in enumerate(content[start:], start):
-        if ch == "{":
-            brace_level += 1
-        elif ch == "}":
-            brace_level -= 1
-            if brace_level == 0:
-                end = i
-                break
-
-    json_str = content[start:end+1]
-
-    # remove any trailing commas before } or ]
-    json_str = re.sub(r",\s*(\}|\])", r"\1", json_str)
-
-    # attempt parse
+    
     try:
-        return json.loads(json_str)
-    except json.JSONDecodeError as e:
-        print(f"❌ Still couldn’t parse JSON: {e}")
-        print("Sanitized JSON was:\n", json_str)
-        return {}
-
-# --- POOL 2: Spotify ID lookup ---
-def enrich_with_spotify_ids(recs: List[Dict], token: str, delay: float = 0.25) -> List[Dict]:
-    enriched = []
-    for rec in recs[:30]:
-        title = rec.get("song") or rec.get("song_name") or rec.get("title")
-        track_id = search_spotify_track(title, rec.get("artist", ""), token)
-        if track_id:
-            enriched.append({"song_name": title, "artist": rec.get("artist", ""), "track_id": track_id})
-        time.sleep(delay)
-    print(f"🔍 Pool 2 (Groq recs, {len(enriched)}):")
-    for s in enriched:
-        print(f"  - {s['song_name']} by {s['artist']}")
-    return enriched
-
-def search_spotify_track(song_name: str, artist: str, token: str) -> str:
-    headers = {"Authorization": f"Bearer {token}"}
-    for q in [f"{song_name} {artist}", song_name]:
-        r = requests.get("https://api.spotify.com/v1/search", params={"q": q, "type": "track", "limit": 5}, headers=headers)
-        for t in r.json().get("tracks", {}).get("items", []):
-            if artist.lower() in [a["name"].lower() for a in t["artists"]]:
-                return t["id"]
-    return None
-
-# --- POOL 3: New releases ---
-def get_new_releases_from_seed_artists(seed_songs: List[Dict],
-                                       token: str,
-                                       months: int = 6,
-                                       total_limit: int = 10) -> List[Dict]:
-    headers = {"Authorization": f"Bearer {token}"}
-    cutoff_date = (datetime.utcnow() - timedelta(days=30*months)).date()
-
-    # 1) Get the unique seed artists
-    artists = list({s.get("artist") for s in seed_songs if s.get("artist")})
-    # 2) Randomize order and truncate to as many artists as it'll take
-    random.shuffle(artists)
-    artists = artists[:total_limit]
-
-    new_releases = []
-    seen = set()
-
-    for artist in artists:
-        # 3) Lookup Spotify artist ID
-        r = requests.get(
-            "https://api.spotify.com/v1/search",
-            params={"q": artist, "type": "artist", "limit": 1},
-            headers=headers
+        response = requests.get(
+            "https://api.spotify.com/v1/recommendations",
+            headers=headers,
+            params=params
         )
-        items = r.json().get("artists", {}).get("items", [])
-        if not items:
-            continue
-        artist_id = items[0]["id"]
-
-        # 4) Fetch this artist’s recent albums/singles
-        r = requests.get(
-            f"https://api.spotify.com/v1/artists/{artist_id}/albums",
-            params={
-                "include_groups": "album,single",
-                "limit": 50,       # grab more so we can filter
-                "market": "US"
-            },
-            headers=headers
-        )
-        for alb in r.json().get("items", []):
-            # only keep if released in the last `months`
-            rd = alb.get("release_date", "")
-            try:
-                rd_date = datetime.fromisoformat(rd).date()
-            except:
-                continue
-            if rd_date < cutoff_date:
-                continue
-
-            # 5) Take the first track from that album
-            tr = requests.get(
-                f"https://api.spotify.com/v1/albums/{alb['id']}/tracks",
-                headers=headers
-            ).json().get("items", [])
-            if not tr:
-                continue
-
-            track = tr[0]
-            key = (track["name"], artist)
-            if key in seen:
-                continue
-            seen.add(key)
-            new_releases.append({
-                "song_name":   track["name"],
-                "artist":      artist,
-                "spotify_id":  track["id"],
-                "release_date": rd
+        response.raise_for_status()
+        
+        recommendations = []
+        for track in response.json().get("tracks", []):
+            recommendations.append({
+                "song_id": track["id"],
+                "song_name": track["name"],
+                "artist": ", ".join([artist["name"] for artist in track["artists"]])
             })
-            # done with this artist—move on to the next
-            break
+        
+        return recommendations
+        
+    except Exception as e:
+        print(f"❌ Error getting Spotify recommendations: {e}")
+        return []
 
-        # stop once we have enough
-        if len(new_releases) >= total_limit:
-            break
-
-    # debug
-    print(f"🆕 Pool 3 (new releases, {len(new_releases)}):")
-    for s in new_releases:
-        print(f"  - {s['song_name']} by {s['artist']} ({s['release_date']})")
-
-    return new_releases
+# --- Update playlist with ambient logic ---
+def update_playlist_ambient(playlist: Dict, spotify_token: str):
+    """Update a single playlist with ambient curation logic"""
+    playlist_id = playlist["playlist_id"]
+    user_id = playlist["user_id"]
+    
+    print(f"\n🎵 Updating playlist {playlist_id[:8]}... for user {user_id[:8]}...")
+    
+    # 1) Get current playlist songs
+    current_songs_res = (
+        supabase
+        .table("playlist_songs")
+        .select("song_id, rank, source")
+        .eq("playlist_id", playlist_id)
+        .eq("user_id", user_id)
+        .order("rank")
+        .execute()
+    )
+    current_songs = current_songs_res.data or []
+    current_song_ids = {song["song_id"] for song in current_songs}
+    
+    print(f"📊 Current playlist has {len(current_songs)} songs")
+    
+    # 2) Get top-weighted songs for this context
+    top_context_songs = get_top_songs_for_context(supabase, user_id, playlist, limit=25)
+    print(f"🎯 Found {len(top_context_songs)} top context songs")
+    
+    # 3) Get Spotify recommendations based on current high-weight songs
+    seed_tracks = [song["song_id"] for song in top_context_songs[:5]]
+    spotify_recs = get_spotify_recommendations(seed_tracks, spotify_token, limit=10)
+    print(f"🎼 Got {len(spotify_recs)} Spotify recommendations")
+    
+    # 4) Combine and prioritize new songs
+    new_candidates = []
+    
+    # Add top context songs not already in playlist
+    for song in top_context_songs:
+        if song["song_id"] not in current_song_ids:
+            new_candidates.append({
+                "song_id": song["song_id"],
+                "song_name": song["song_name"],
+                "artist": song["artist"],
+                "source": "context_weighted",
+                "priority": song["context_score"]
+            })
+    
+    # Add Spotify recommendations
+    for song in spotify_recs:
+        if song["song_id"] not in current_song_ids:
+            new_candidates.append({
+                "song_id": song["song_id"],
+                "song_name": song["song_name"],
+                "artist": song["artist"],
+                "source": "spotify_recommendation",
+                "priority": 1.0  # Lower priority than context-weighted
+            })
+    
+    # Sort candidates by priority
+    new_candidates.sort(key=lambda x: x["priority"], reverse=True)
+    
+    if not new_candidates:
+        print("ℹ️ No new songs to add to this playlist")
+        return
+    
+    # 5) Calculate how many songs to add/remove to maintain 30 songs
+    TARGET_SIZE = 30
+    current_count = len(current_songs)
+    
+    if current_count >= TARGET_SIZE:
+        # Need to remove some songs first
+        songs_to_remove = current_count - TARGET_SIZE + min(len(new_candidates), 5)
+        
+        # Remove lowest-ranked songs (highest rank numbers)
+        songs_to_remove_list = sorted(current_songs, key=lambda x: x["rank"], reverse=True)[:songs_to_remove]
+        
+        for song in songs_to_remove_list:
+            supabase.table("playlist_songs").delete().eq("playlist_id", playlist_id).eq("song_id", song["song_id"]).eq("user_id", user_id).execute()
+        
+        print(f"🗑️ Removed {len(songs_to_remove_list)} songs to make room")
+        current_count -= len(songs_to_remove_list)
+    
+    # 6) Add new songs
+    songs_to_add = min(len(new_candidates), TARGET_SIZE - current_count)
+    
+    if songs_to_add > 0:
+        context_str = f"{playlist['weather_category']} {playlist['day_of_week_category']} {playlist['time_of_day_category']} {playlist['location_category']}"
+        
+        # Upsert new songs into songs table first
+        songs_to_upsert = []
+        for candidate in new_candidates[:songs_to_add]:
+            songs_to_upsert.append({
+                "song_id": candidate["song_id"],
+                "song_name": candidate["song_name"],
+                "artist": candidate["artist"],
+                "user_id": user_id,
+                # Initialize weights to 0
+                "m_weight": 0.0, "t_weight": 0.0, "w_weight": 0.0, "r_weight": 0.0,
+                "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0,
+                "nice_weight": 0.0, "gloomy_weight": 0.0, "cold_weight": 0.0,
+                "home_weight": 0.0, "gym_weight": 0.0, "commute_weight": 0.0,
+                "morning_weight": 0.0, "afternoon_weight": 0.0, "night_weight": 0.0,
+                "work_weight": 0.0, "school_weight": 0.0, "cafe_weight": 0.0,
+                "library_weight": 0.0, "other_weight": 0.0
+            })
+        
+        if songs_to_upsert:
+            supabase.table("songs").upsert(songs_to_upsert, on_conflict="song_id,user_id").execute()
+        
+        # Add to playlist_songs
+        playlist_entries = []
+        for idx, candidate in enumerate(new_candidates[:songs_to_add]):
+            playlist_entries.append({
+                "playlist_id": playlist_id,
+                "user_id": user_id,
+                "song_id": candidate["song_id"],
+                "rank": current_count + idx + 1,
+                "context_snapshot": context_str,
+                "source": candidate["source"]
+            })
+        
+        supabase.table("playlist_songs").upsert(playlist_entries).execute()
+        print(f"➕ Added {len(playlist_entries)} new songs")
+    
+    # 7) Update playlist metadata
+    supabase.table("personalized_playlists").update({
+        "last_updated": datetime.utcnow().isoformat()
+    }).eq("playlist_id", playlist_id).eq("user_id", user_id).execute()
+    
+    print(f"✅ Updated playlist {playlist_id[:8]}...")
 
 # --- MAIN BATCH JOB ---
 if __name__ == "__main__":
+    print("🌙 Starting RITMO Ambient Playlist Updates")
+    
     spotify_token = get_spotify_token()
-    playlists = get_playlists_to_update()
-    for ctx in playlists:
-        print(f"\nUpdating playlist {ctx['playlist_id']} for user {ctx['user_id']}")
-
-        top_songs = get_top_songs_bucketed(supabase, ctx["user_id"], ctx, top_n=20)
-
-        # Debug output to see bucket matches and scores
-        print(f"🌱 Pool 1 (bucketed, {len(top_songs)} tracks):")
-        for s in top_songs:
-            print(
-                f"  - {s['song_name']} by {s['artist']}  "
-                f"(matched {s['match_count']}/4, score {s['sum_weight']:.1f})"
-            )
-
-        # The rest of your pools stay the same:
-        prompt = build_prompt(ctx, top_songs)
-        groq_res = query_groq(prompt)
-        recs = groq_res.get("recommended_songs", [])
-        pool2 = enrich_with_spotify_ids(recs, spotify_token)
-        pool3 = get_new_releases_from_seed_artists(pool2 or top_songs, spotify_token)
-
-        combined = top_songs[:20] + pool2[:30] + pool3[:10]
-        print(f"✅ Prepared {len(combined)} tracks to append.")
-
-        # 1) Build entries list
-        entries = []
-        context_str = (
-            f"{ctx['weather_category']} "
-            f"{ctx['day_of_week_category']} "
-            f"{ctx['time_of_day_category']} "
-            f"{ctx['location_category']}"
-        )
-
-        # seed pool
-        for idx, track in enumerate(top_songs):
-            entries.append({
-                "playlist_id":      ctx["playlist_id"],
-                "user_id":          ctx["user_id"],
-                "song_id":          track["song_id"],
-                "rank":             idx + 1,
-                "context_snapshot": context_str,
-                "source":           "seed"
-            })
-
-        # groq pool
-        for idx, rec in enumerate(pool2, start=len(top_songs)):
-            entries.append({
-                "playlist_id":      ctx["playlist_id"],
-                "user_id":          ctx["user_id"],
-                "song_id":          rec["track_id"],
-                "rank":             idx + 1,
-                "context_snapshot": context_str,
-                "source":           "groq"
-            })
-
-        # new_release pool
-        for idx, rec in enumerate(pool3, start=len(top_songs) + len(pool2)):
-            entries.append({
-                "playlist_id":      ctx["playlist_id"],
-                "user_id":          ctx["user_id"],
-                "song_id":          rec["spotify_id"],
-                "rank":             idx + 1,
-                "context_snapshot": context_str,
-                "source":           "new_release"
-            })
-
-        # 2) Upsert any missing song_ids into `songs`
-        candidate_ids = {e["song_id"] for e in entries}
-        existing = (
-            supabase
-            .table("songs")
-            .select("song_id")
-            .in_("song_id", list(candidate_ids))
-            .execute()
-        )
-        present = {r["song_id"] for r in (existing.data or [])}
-        missing_ids = candidate_ids - present
-
-        if missing_ids:
-            to_upsert = []
-            for e in entries:
-                sid = e["song_id"]
-                if sid in missing_ids:
-                    to_upsert.append({
-                        "song_id":   sid,
-                        "song_name": e.get("song_name", ""),
-                        "artist":    e.get("artist", ""),
-                        "user_id":   ctx["user_id"]
-                    })
-                    missing_ids.remove(sid)
-                    if not missing_ids:
-                        break
-
-            resp = (
-                supabase
-                .table("songs")
-                .upsert(to_upsert, on_conflict=["song_id"])
-                .execute()
-            )
-            if getattr(resp, "error", None):
-                print("❌ Failed to upsert into songs:", resp.error)
-            else:
-                print(f"🔄 Upserted {len(resp.data)} new songs into songs table")
-
-        # 3) Upsert everything into `playlist_songs`, note removed conflict on user_id bc it's redundant
-        # Deduplicate entries by playlist_id & song_id
-        seen = set()
-        unique_entries = []
-        for e in entries:
-            key = (e["playlist_id"], e["song_id"])
-            if key not in seen:
-                seen.add(key)
-                unique_entries.append(e)
-
-        # Now upsert just the unique ones
-        resp = (
-            supabase
-            .table("playlist_songs")
-            .upsert(unique_entries)   # no more duplicates within the batch
-            .execute()
-        )
-        if getattr(resp, "error", None):
-            print("❌ Failed to append tracks:", resp.error)
-        else:
-            print(f"✅ Appended {len(resp.data)} tracks to playlist {ctx['playlist_id']}")
+    exported_playlists = get_exported_playlists_to_update()
+    
+    if not exported_playlists:
+        print("ℹ️ No exported playlists to update")
+        exit(0)
+    
+    for playlist in exported_playlists:
+        try:
+            update_playlist_ambient(playlist, spotify_token)
+            # Small delay to avoid rate limits
+            time.sleep(1)
+        except Exception as e:
+            print(f"❌ Error updating playlist {playlist['playlist_id']}: {e}")
+            continue
+    
+    print(f"\n🎉 Completed updating {len(exported_playlists)} playlists")
