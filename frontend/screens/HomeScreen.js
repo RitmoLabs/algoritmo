@@ -392,7 +392,7 @@ export default function HomeScreen() {
                     </Text>
                     
                     <Text style={styles.playlistStats}>
-                      Score: {playlist.score?.toFixed(1)} • {playlist.times_clicked || 0} plays
+                      Score: {playlist.score?.toFixed(1)}
                     </Text>
                   </View>
                 </View>
