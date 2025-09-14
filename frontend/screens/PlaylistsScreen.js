@@ -201,7 +201,7 @@ export default function PlaylistsScreen() {
             {playlist.location_category || 'Any location'} • {playlist.weather_category || 'Any weather'} • {playlist.time_of_day_category || 'Anytime'}
           </Text>
           <Text style={styles.playlistStats}>
-            Score: {playlist.score?.toFixed(1)} • {playlist.times_clicked || 0} plays • {new Date(playlist.created_at).toLocaleDateString()}
+            Score: {playlist.score?.toFixed(1)} • {new Date(playlist.created_at).toLocaleDateString()}
           </Text>
           {playlist.spotify_creation_error && (
             <Text style={styles.errorText}>Error: {playlist.spotify_creation_error}</Text>
