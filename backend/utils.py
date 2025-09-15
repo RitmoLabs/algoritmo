@@ -167,7 +167,7 @@ def fetch_playlist_for_context(supabase_client, user_id, context):
         .select("*")
         .eq("user_id", user_id)
         .eq("location_category", context["location_category"])
-        .eq("weather_category", context["weather_category"])  # Fixed: was weather_category_category
+        .eq("weather_category", context["weather_category"])
         .eq("time_of_day_category", context["time_of_day_category"])
         .eq("day_of_week_category", context["day_of_week_category"])
         .order("created_at", desc=True)
@@ -232,13 +232,6 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         f"{context['location_category']}"
     )
     
-    # --- START: TEMPORARY DEBUG CODE ---
-    api_key = os.getenv("OPENAI_API_KEY")
-    if api_key:
-        print(f"✅ Found OpenAI API Key starting with: '{api_key[:5]}...' and ending with '...{api_key[-4:]}'")
-    else:
-        print("❌ CRITICAL: OpenAI API Key was NOT found in the environment.")
-
     # 6) Generate playlist name via OpenAI
     try:
         prompt = (
@@ -273,14 +266,10 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
             "last_updated": now,
             "context_snapshot": context_string,
             "location_category": context["location_category"],
-            "weather_category": context["weather_category"],  # Fixed column name
+            "weather_category": context["weather_category"],
             "time_of_day_category": context["time_of_day_category"],
             "day_of_week_category": context["day_of_week_category"],
-            "score": 0.0,  # Initialize score
-            "was_clicked": False,
-            "times_pushed": 0,
-            "times_clicked": 0,
-            "push_ignore_streak_is_active": False
+            "score": 0.0
         }).execute()
         
         if hasattr(playlist_resp, 'error') and playlist_resp.error:
@@ -300,7 +289,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
             "song_id": s["song_id"],
             "song_name": s.get("song_name", ""),
             "artist": s.get("artist", ""),
-            "user_id": user_id,  # CRITICAL: Include user_id for composite key
+            "user_id": user_id,
             # Initialize all weight fields to 0
             "m_weight": 0.0, "t_weight": 0.0, "w_weight": 0.0, "r_weight": 0.0,
             "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0,
@@ -316,7 +305,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     try:
         songs_resp = supabase_client.from_("songs").upsert(
             to_upsert, 
-            on_conflict="song_id,user_id"  # Composite key conflict resolution
+            on_conflict="song_id,user_id"
         ).execute()
         
         if hasattr(songs_resp, 'error') and songs_resp.error:
@@ -336,9 +325,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
             "song_id": s["song_id"],
             "rank": idx + 1,
             "context_snapshot": context_string,
-            "source": "fallback",
-            "times_skipped": 0,
-            "times_replayed": 0
+            "source": "fallback"
         })
 
     print(f"🔍 About to insert {len(playlist_song_entries)} rows into playlist_songs")
