@@ -10,3 +10,8 @@ gunicorn==21.2.0
 openai>=1.0.0
 pytz==2023.3
 redis==4.6.0
+
+# Additional dependencies for nightly scripts
+pandas
+numpy
+scikit-learn
