@@ -172,13 +172,33 @@ def handle_location_update():
         mobile_time_category = location.get('time_of_day_category', 'afternoon')
         mobile_day_category = location.get('day_of_week_category', 4)
 
-        # 4. Build the complete context object
-        context = {
-            "location_category": location_category,
-            "weather_category": "gloomy" if any(w in weather_data.get('weather', '').lower() for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']) else "nice",
-            "time_of_day_category": mobile_time_category,  # Use mobile app's calculation
-            "day_of_week_category": mobile_day_category    # Use mobile app's calculation
-        }
+        # 4. Build the complete context object with weather inheritance for commutes
+        if location_category == "Commute":
+            # Get the most recent non-commute weather category
+            prev_locations = supabase.table("user_locations").select("weather_category, location_category").eq("user_id", user_id).order("timestamp", desc=True).limit(5).execute()
+            
+            inherited_weather = "nice"  # default fallback
+            if prev_locations.data:
+                for prev_loc in prev_locations.data:
+                    if prev_loc.get("location_category") != "Commute" and prev_loc.get("weather_category"):
+                        inherited_weather = prev_loc["weather_category"]
+                        break
+            
+            context = {
+                "location_category": location_category,
+                "weather_category": inherited_weather,
+                "time_of_day_category": mobile_time_category,
+                "day_of_week_category": mobile_day_category
+            }
+            print(f"🚗 Commute detected - inheriting weather: {inherited_weather}")
+        else:
+            # Normal weather detection for stationary locations
+            context = {
+                "location_category": location_category,
+                "weather_category": "gloomy" if any(w in weather_data.get('weather', '').lower() for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']) else "nice",
+                "time_of_day_category": mobile_time_category,
+                "day_of_week_category": mobile_day_category
+            }
 
         # 5. UPDATE the database row with the complete, categorized data
         supabase.table("user_locations").update({
