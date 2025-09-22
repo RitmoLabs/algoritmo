@@ -1,27 +1,33 @@
 import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';
 import { supabase } from '../supabase.js';
-import Constants from 'expo-constants';
+
+const BACKGROUND_LOCATION_TASK = 'background-location-task';
 
 class LocationService {
   static lastKnownLocation = null;
   static isTracking = false;
-  static trackingInterval = null;
   static lastKnownCategory = null;
   static commuteStopTime = null;
+  static currentUserId = null;
 
   static async requestPermissions() {
-    const { status } = await Location.requestForegroundPermissionsAsync();
+    // Request background location permission
+    const { status } = await Location.requestBackgroundPermissionsAsync();
     if (status !== 'granted') {
-      console.warn('❌ Location permission denied');
-      return false;
+      console.warn('❌ Background location permission denied');
+      // Fall back to foreground only
+      const { status: foregroundStatus } = await Location.requestForegroundPermissionsAsync();
+      return foregroundStatus === 'granted';
     }
+    console.log('✅ Background location permission granted');
     return true;
   }
 
   static async getCurrentLocation() {
     try {
       const location = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
+        accuracy: Location.Accuracy.Balanced,
       });
       console.log(`📍 GPS Debug: ${location.coords.latitude},${location.coords.longitude}`);
       return location;
@@ -42,16 +48,13 @@ class LocationService {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  static async updateUserLocation(userId) {
+  static async updateUserLocation(userId, location) {
     try {
-      console.log('📍 Checking location...');
-      console.log(`🕐 DEBUG: commuteStopTime = ${this.commuteStopTime}, lastKnownCategory = ${this.lastKnownCategory}`);
-      const location = await this.getCurrentLocation();
-      if (!location) return;
-  
-      const { latitude, longitude } = location.coords;
+      console.log('📍 Processing location update...');
       
-      const speed_mps = location.coords.speed;
+      const { latitude, longitude, speed } = location.coords;
+      
+      const speed_mps = speed;
       let finalCategory = "Other";
       let shouldUpdateDatabase = false;
       const COMMUTE_GRACE_PERIOD = 5 * 60 * 1000;
@@ -59,7 +62,7 @@ class LocationService {
       // Check movement for battery optimization
       const hasMovedSignificantly = this.lastKnownLocation ? 
         this.haversine(this.lastKnownLocation.latitude, this.lastKnownLocation.longitude, latitude, longitude) >= 0.02 : 
-        true; // Always true for first location
+        true;
 
       // Timer logic runs regardless of movement
       if (speed_mps && speed_mps > 8.9) {
@@ -75,16 +78,15 @@ class LocationService {
         }
         
         const elapsed = Date.now() - this.commuteStopTime;
-        console.log(`🕐 Elapsed: ${(elapsed/1000/60).toFixed(1)} minutes`);
         
         if (Date.now() - this.commuteStopTime < COMMUTE_GRACE_PERIOD) {
           finalCategory = "Commute";
-          console.log(`🛑 Stopped, but within the 5-minute commute grace period.`);
+          console.log(`🛑 Stopped, but within grace period.`);
         } else {
           this.commuteStopTime = null;
           finalCategory = "Other";
           shouldUpdateDatabase = true;
-          console.log(`🛑 Commute grace period expired. Backend will determine new context.`);
+          console.log(`🛑 Commute grace period expired.`);
         }
       }
 
@@ -147,26 +149,66 @@ class LocationService {
 
   static async startTracking(userId) {
     if (this.isTracking) return;
+    
     const hasPermission = await this.requestPermissions();
     if (!hasPermission) return;
 
     this.isTracking = true;
-    console.log('🎯 Starting location tracking for user:', userId);
+    this.currentUserId = userId;
+    console.log('🎯 Starting background location tracking for user:', userId);
 
-    await this.updateUserLocation(userId);
-    this.trackingInterval = setInterval(() => {
-      this.updateUserLocation(userId);
-    }, 2 * 60 * 1000);
+    // Do initial location update
+    const location = await this.getCurrentLocation();
+    if (location) {
+      await this.updateUserLocation(userId, location);
+    }
+
+    // Start background location updates
+    try {
+      await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
+        accuracy: Location.Accuracy.Balanced,
+        timeInterval: 120000, // 2 minutes
+        distanceInterval: 20, // 20 meters
+        foregroundService: {
+          notificationTitle: "RITMO",
+          notificationBody: "Updating your music context",
+        },
+      });
+      console.log('✅ Background location tracking started');
+    } catch (error) {
+      console.error('❌ Failed to start background tracking:', error);
+    }
   }
 
-  static stopTracking() {
-    if (this.trackingInterval) {
-      clearInterval(this.trackingInterval);
-      this.trackingInterval = null;
+  static async stopTracking() {
+    if (!this.isTracking) return;
+    
+    try {
+      await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+      this.isTracking = false;
+      this.currentUserId = null;
+      console.log('🛑 Background location tracking stopped');
+    } catch (error) {
+      console.error('❌ Error stopping tracking:', error);
     }
-    this.isTracking = false;
-    console.log('🛑 Location tracking stopped');
   }
 }
+
+// Define the background task
+TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
+  if (error) {
+    console.error('❌ Background location error:', error);
+    return;
+  }
+  
+  if (data) {
+    const { locations } = data;
+    const location = locations[0];
+    
+    if (location && LocationService.currentUserId) {
+      await LocationService.updateUserLocation(LocationService.currentUserId, location);
+    }
+  }
+});
 
 export default LocationService;
