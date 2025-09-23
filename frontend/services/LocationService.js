@@ -12,12 +12,14 @@ class LocationService {
   static currentUserId = null;
 
   static async requestPermissions() {
-    // Request background location permission
+    console.log('🔐 Requesting background permissions...');
     const { status } = await Location.requestBackgroundPermissionsAsync();
+    console.log('🔐 Background permission status:', status);
+    
     if (status !== 'granted') {
       console.warn('❌ Background location permission denied');
-      // Fall back to foreground only
       const { status: foregroundStatus } = await Location.requestForegroundPermissionsAsync();
+      console.log('🔐 Foreground permission status:', foregroundStatus);
       return foregroundStatus === 'granted';
     }
     console.log('✅ Background location permission granted');
@@ -26,6 +28,7 @@ class LocationService {
 
   static async getCurrentLocation() {
     try {
+      console.log('📍 Getting current location...');
       const location = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
@@ -38,7 +41,7 @@ class LocationService {
   }
 
   static haversine(lat1, lon1, lat2, lon2) {
-    const R = 6371; // Earth's radius in km
+    const R = 6371;
     const dLat = (lat2 - lat1) * Math.PI / 180;
     const dLon = (lon2 - lon1) * Math.PI / 180;
     const a =
@@ -50,21 +53,20 @@ class LocationService {
 
   static async updateUserLocation(userId, location) {
     try {
-      console.log('📍 Processing location update...');
+      console.log('📍 Processing location update for user:', userId);
       
       const { latitude, longitude, speed } = location.coords;
+      console.log(`📍 Location: ${latitude}, ${longitude}, speed: ${speed}`);
       
       const speed_mps = speed;
       let finalCategory = "Other";
       let shouldUpdateDatabase = false;
       const COMMUTE_GRACE_PERIOD = 5 * 60 * 1000;
 
-      // Check movement for battery optimization
       const hasMovedSignificantly = this.lastKnownLocation ? 
         this.haversine(this.lastKnownLocation.latitude, this.lastKnownLocation.longitude, latitude, longitude) >= 0.02 : 
         true;
 
-      // Timer logic runs regardless of movement
       if (speed_mps && speed_mps > 8.9) {
         finalCategory = "Commute";
         this.commuteStopTime = null;
@@ -90,9 +92,8 @@ class LocationService {
         }
       }
 
-      // Update database if: category changed OR moved significantly OR first location
       if (shouldUpdateDatabase || hasMovedSignificantly || !this.lastKnownLocation) {
-        console.log('📍 Updating location...');
+        console.log('📍 Writing to database...');
         
         const now = new Date();
         const hour = now.getHours();
@@ -111,6 +112,8 @@ class LocationService {
           day_of_week_category: dayOfWeek,
           timestamp: new Date().toISOString()
         };
+
+        console.log('📍 Database payload:', data);
     
         const { error } = await supabase.from('user_locations').insert(data);
     
@@ -148,23 +151,34 @@ class LocationService {
   }
 
   static async startTracking(userId) {
-    if (this.isTracking) return;
+    if (this.isTracking) {
+      console.log('🎯 Already tracking, skipping...');
+      return;
+    }
+    
+    console.log('🎯 Starting location tracking for user:', userId);
     
     const hasPermission = await this.requestPermissions();
-    if (!hasPermission) return;
+    if (!hasPermission) {
+      console.error('❌ No location permission, cannot start tracking');
+      return;
+    }
 
     this.isTracking = true;
     this.currentUserId = userId;
-    console.log('🎯 Starting background location tracking for user:', userId);
 
     // Do initial location update
+    console.log('📍 Getting initial location...');
     const location = await this.getCurrentLocation();
     if (location) {
       await this.updateUserLocation(userId, location);
+    } else {
+      console.error('❌ Failed to get initial location');
     }
 
     // Start background location updates
     try {
+      console.log('🔄 Starting background location updates...');
       await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
         accuracy: Location.Accuracy.Balanced,
         timeInterval: 120000, // 2 minutes
@@ -194,8 +208,14 @@ class LocationService {
   }
 }
 
-// Define the background task
+// CRITICAL: Define the background task
 TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
+  console.log('🎯 BACKGROUND TASK CALLED!', { 
+    hasData: !!data, 
+    hasError: !!error,
+    timestamp: new Date().toISOString()
+  });
+  
   if (error) {
     console.error('❌ Background location error:', error);
     return;
@@ -204,10 +224,19 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
   if (data) {
     const { locations } = data;
     const location = locations[0];
+    console.log('📍 Background location received:', {
+      lat: location?.coords?.latitude,
+      lng: location?.coords?.longitude,
+      userId: LocationService.currentUserId
+    });
     
     if (location && LocationService.currentUserId) {
       await LocationService.updateUserLocation(LocationService.currentUserId, location);
+    } else {
+      console.warn('⚠️ No location or userId in background task');
     }
+  } else {
+    console.warn('⚠️ No location data in background task');
   }
 });
 
