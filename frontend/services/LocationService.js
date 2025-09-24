@@ -4,6 +4,38 @@ import { supabase } from '../supabase.js';
 
 const BACKGROUND_LOCATION_TASK = 'background-location-task';
 
+// CRITICAL: Define the background task FIRST, before the class
+TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
+  console.log('🎯 BACKGROUND TASK CALLED!', { 
+    hasData: !!data, 
+    hasError: !!error,
+    timestamp: new Date().toISOString()
+  });
+  
+  if (error) {
+    console.error('❌ Background location error:', error);
+    return;
+  }
+  
+  if (data) {
+    const { locations } = data;
+    const location = locations[0];
+    console.log('📍 Background location received:', {
+      lat: location?.coords?.latitude,
+      lng: location?.coords?.longitude,
+      userId: LocationService.currentUserId
+    });
+    
+    if (location && LocationService.currentUserId) {
+      await LocationService.updateUserLocation(LocationService.currentUserId, location);
+    } else {
+      console.warn('⚠️ No location or userId in background task');
+    }
+  } else {
+    console.warn('⚠️ No location data in background task');
+  }
+});
+
 class LocationService {
   static lastKnownLocation = null;
   static isTracking = false;
@@ -207,37 +239,5 @@ class LocationService {
     }
   }
 }
-
-// CRITICAL: Define the background task
-TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
-  console.log('🎯 BACKGROUND TASK CALLED!', { 
-    hasData: !!data, 
-    hasError: !!error,
-    timestamp: new Date().toISOString()
-  });
-  
-  if (error) {
-    console.error('❌ Background location error:', error);
-    return;
-  }
-  
-  if (data) {
-    const { locations } = data;
-    const location = locations[0];
-    console.log('📍 Background location received:', {
-      lat: location?.coords?.latitude,
-      lng: location?.coords?.longitude,
-      userId: LocationService.currentUserId
-    });
-    
-    if (location && LocationService.currentUserId) {
-      await LocationService.updateUserLocation(LocationService.currentUserId, location);
-    } else {
-      console.warn('⚠️ No location or userId in background task');
-    }
-  } else {
-    console.warn('⚠️ No location data in background task');
-  }
-});
 
 export default LocationService;
