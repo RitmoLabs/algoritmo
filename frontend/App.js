@@ -1,6 +1,6 @@
-// App.js - With location permission explanation modal
+// App.js - Fixed to ensure timezone is committed before location tracking
 
-import { LogBox, Modal, View, Text, Pressable, StyleSheet } from 'react-native'
+import { LogBox } from 'react-native'
 LogBox.ignoreAllLogs()
 import 'react-native-url-polyfill/auto'
 import React, { useState, useEffect } from 'react'
@@ -16,6 +16,7 @@ import BottomTabs from './navigation/BottomTabs'
 const ensureTimezoneIsSaved = async (userId, timezone) => {
   console.log(`🕐 Ensuring timezone ${timezone} is saved for user ${userId}`)
   
+  // First, save the timezone
   const { error: updateError } = await supabase
     .from('users')
     .upsert(
@@ -31,6 +32,7 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
     return false
   }
   
+  // Now VERIFY it was actually saved
   const { data: verifyData, error: verifyError } = await supabase
     .from('users')
     .select('timezone')
@@ -44,6 +46,7 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
   
   console.log("✅ Timezone verified in database:", verifyData.timezone)
   
+  // If it's still UTC or wrong, try again
   if (!verifyData.timezone || verifyData.timezone === 'UTC') {
     console.warn("⚠️ Timezone is still UTC, trying again...")
     
@@ -53,8 +56,10 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
       .eq('id', userId)
     
     if (!retryError) {
+      // Wait a bit for database to process
       await new Promise(resolve => setTimeout(resolve, 500))
       
+      // Verify again
       const { data: retryVerify } = await supabase
         .from('users')
         .select('timezone')
@@ -71,24 +76,16 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
 
 export default function App() {
   const [user, setUser] = useState(null)
-  const [showLocationModal, setShowLocationModal] = useState(false)
-  const [pendingUserId, setPendingUserId] = useState(null)
-
-  const startLocationTracking = async (userId) => {
-    console.log("✅ Timezone confirmed, starting services...")
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    
-    LocationService.startTracking(userId)
-    NotificationService.setupNotifications(userId)
-  }
 
   useEffect(() => {
     console.log("🚀 App mounted")
     
+    // Get device timezone
     const calendars = Localization.getCalendars()
     const deviceTimezone = calendars?.[0]?.timeZone || Localization.timezone || 'America/New_York'
     console.log("🌍 Device timezone:", deviceTimezone)
 
+    // Subscribe to auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       console.log(`📲 Auth event: ${event}`)
       
@@ -96,15 +93,21 @@ export default function App() {
       if (u) {
         console.log("✅ User authenticated:", u.id)
         
+        // CRITICAL: Ensure timezone is saved and verified BEFORE starting location
         const timezoneSaved = await ensureTimezoneIsSaved(u.id, deviceTimezone)
         
         if (timezoneSaved) {
-          // Show permission explanation modal before starting location tracking
-          setPendingUserId(u.id)
-          setShowLocationModal(true)
+          console.log("✅ Timezone confirmed, starting services...")
+          
+          // Add a small delay to ensure database has fully processed
+          await new Promise(resolve => setTimeout(resolve, 1000))
+          
+          // NOW start location tracking
+          LocationService.startTracking(u.id)
+          NotificationService.setupNotifications(u.id)
         } else {
           console.error("❌ Failed to save timezone, starting services anyway...")
-          await startLocationTracking(u.id)
+          LocationService.startTracking(u.id)
         }
         
         setUser(u)
@@ -115,11 +118,13 @@ export default function App() {
       }
     })
 
+    // Check for existing session
     supabase.auth.getSession()
       .then(async ({ data: { session } }) => {
         if (session?.user) {
           console.log("🎯 Existing session found")
           
+          // Ensure timezone for existing session
           const timezoneSaved = await ensureTimezoneIsSaved(session.user.id, deviceTimezone)
           
           if (timezoneSaved) {
@@ -127,9 +132,8 @@ export default function App() {
           }
           
           setUser(session.user)
-          
-          // For existing users, skip modal and start tracking directly
-          await startLocationTracking(session.user.id)
+          LocationService.startTracking(session.user.id)
+          NotificationService.setupNotifications(session.user.id)
         }
       })
       .catch(err => console.warn("⚠️ getSession() failed:", err.message))
@@ -137,95 +141,9 @@ export default function App() {
     return () => subscription.unsubscribe()
   }, [])
 
-  const handleAllowLocation = async () => {
-    setShowLocationModal(false)
-    if (pendingUserId) {
-      await startLocationTracking(pendingUserId)
-      setPendingUserId(null)
-    }
-  }
-
   return (
-    <>
-      <NavigationContainer>
-        {user ? <BottomTabs /> : <AuthScreen onSignIn={setUser} />}
-      </NavigationContainer>
-
-      <Modal
-        visible={showLocationModal}
-        transparent={true}
-        animationType="fade"
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Location Permission</Text>
-            <Text style={styles.modalText}>
-              For the best experience, RITMO needs to track your location in the background.
-            </Text>
-            <Text style={styles.modalText}>
-              This allows us to automatically update your playlists based on where you are - at home, the gym, or on the go.
-            </Text>
-            <Text style={styles.modalHighlight}>
-              Please select "Always Allow" when prompted for the best recommendations.
-            </Text>
-            <Pressable 
-              style={styles.modalButton}
-              onPress={handleAllowLocation}
-            >
-              <Text style={styles.modalButtonText}>Continue</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-    </>
+    <NavigationContainer>
+      {user ? <BottomTabs /> : <AuthScreen onSignIn={setUser} />}
+    </NavigationContainer>
   )
 }
-
-const styles = StyleSheet.create({
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalContent: {
-    backgroundColor: '#1a1a1a',
-    borderRadius: 20,
-    padding: 24,
-    width: '100%',
-    maxWidth: 400,
-  },
-  modalTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: 'white',
-    marginBottom: 16,
-    textAlign: 'center',
-  },
-  modalText: {
-    fontSize: 16,
-    color: 'rgba(255, 255, 255, 0.8)',
-    marginBottom: 12,
-    lineHeight: 24,
-  },
-  modalHighlight: {
-    fontSize: 16,
-    color: '#1DB954',
-    fontWeight: '600',
-    marginTop: 8,
-    marginBottom: 24,
-    lineHeight: 24,
-  },
-  modalButton: {
-    backgroundColor: '#1DB954',
-    paddingVertical: 16,
-    borderRadius: 25,
-    alignItems: 'center',
-  },
-  modalButtonText: {
-    color: 'white',
-    fontSize: 18,
-    fontWeight: '600',
-  },
-});

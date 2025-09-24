@@ -28,9 +28,10 @@ export default ({ config }) => ({
       NSLocationWhenInUseUsageDescription:
         'Ritmo uses your location to personalize music playlists based on your environment.',
       NSLocationAlwaysAndWhenInUseUsageDescription:
-        'Ritmo uses your location even in the background to automatically update your music recommendations based on where you are.',
+        'Ritmo uses your location even in the background to improve your music recommendations.',
       UIBackgroundModes: ['location']
     },
+    // Inject Google Maps API key for expo-location
     config: {
       googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY
     }
@@ -46,10 +47,9 @@ export default ({ config }) => ({
     permissions: [
       'ACCESS_FINE_LOCATION',
       'ACCESS_COARSE_LOCATION',
-      'ACCESS_BACKGROUND_LOCATION',
-      'FOREGROUND_SERVICE',
-      'FOREGROUND_SERVICE_LOCATION'
+      'FOREGROUND_SERVICE'
     ],
+    // Inject Google Maps API key for expo-location
     config: {
       googleMaps: {
         apiKey: process.env.GOOGLE_MAPS_API_KEY
@@ -75,7 +75,7 @@ export default ({ config }) => ({
     'expo-localization',
     'expo-web-browser',
     'expo-secure-store',
-    'expo-task-manager',
+    // Removed expo-location plugin to avoid Google Maps injection errors.
   ],
   experiments: {
     typedRoutes: true
