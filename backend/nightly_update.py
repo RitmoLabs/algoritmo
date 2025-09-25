@@ -1,6 +1,7 @@
 import os
 import requests
 import time
+import base64
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from supabase import create_client, Client
@@ -16,29 +17,80 @@ SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# --- Spotify token via Client Credentials ---
-def get_spotify_token() -> str:
-    auth_url = "https://accounts.spotify.com/api/token"
-    response = requests.post(
-        auth_url,
-        data={"grant_type": "client_credentials"},
-        auth=(SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET)
-    )
-    response.raise_for_status()
-    return response.json().get("access_token")
+# --- Get user access token from refresh token ---
+def get_user_access_token(user_id: str, refresh_token: str) -> str:
+    """Get user's access token using their refresh token"""
+    
+    if not refresh_token or refresh_token.startswith('MANUAL_') or refresh_token == 'PENDING_REFRESH_TOKEN':
+        print(f"Invalid refresh token for user {user_id[:8]}")
+        return None
+    
+    # Create auth header
+    auth_str = f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}"
+    auth_bytes = auth_str.encode("ascii")
+    auth_b64 = base64.b64encode(auth_bytes).decode("ascii")
+    
+    headers = {
+        "Authorization": f"Basic {auth_b64}",
+        "Content-Type": "application/x-www-form-urlencoded"
+    }
+    
+    data = {
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token
+    }
+    
+    try:
+        response = requests.post("https://accounts.spotify.com/api/token", headers=headers, data=data)
+        
+        if response.status_code != 200:
+            print(f"Token refresh failed for user {user_id[:8]}: {response.status_code}")
+            return None
+        
+        token_data = response.json()
+        access_token = token_data.get('access_token')
+        
+        # If new refresh token provided, update database
+        new_refresh_token = token_data.get('refresh_token')
+        if new_refresh_token:
+            supabase.table('active_listeners').update({
+                'spotify_refresh_token': new_refresh_token
+            }).eq('user_id', user_id).execute()
+            print(f"Updated refresh token for user {user_id[:8]}")
+        
+        return access_token
+        
+    except Exception as e:
+        print(f"Error refreshing token for user {user_id[:8]}: {e}")
+        return None
 
-# --- Get playlists to update (only exported ones) ---
+# --- Get playlists to update with user refresh tokens ---
 def get_exported_playlists_to_update() -> List[Dict]:
-    """Get playlists that users have exported to Spotify - these are worth updating"""
+    """Get playlists that users have exported to Spotify with their refresh tokens"""
     res = (
         supabase
         .table("personalized_playlists")
         .select("playlist_id, user_id, location_category, weather_category, time_of_day_category, day_of_week_category, spotify_playlist_id")
         .eq("created_on_spotify", True)
+        .neq("spotify_playlist_id", None)
         .execute()
     )
     playlists = res.data or []
-    print(f"📀 Found {len(playlists)} exported playlists to update")
+    
+    # Get refresh tokens for these users
+    user_ids = list(set([p['user_id'] for p in playlists]))
+    refresh_tokens = {}
+    
+    for user_id in user_ids:
+        token_res = supabase.table('active_listeners').select('spotify_refresh_token').eq('user_id', user_id).single().execute()
+        if token_res.data:
+            refresh_tokens[user_id] = token_res.data['spotify_refresh_token']
+    
+    # Add refresh tokens to playlist data
+    for playlist in playlists:
+        playlist['refresh_token'] = refresh_tokens.get(playlist['user_id'])
+    
+    print(f"Found {len(playlists)} exported playlists to update")
     return playlists
 
 # --- Context-weighted top songs ---
@@ -46,24 +98,14 @@ def get_top_songs_for_context(supabase_client, user_id, context, limit=30):
     """Get top-weighted songs for this specific context"""
     cols = [
         "song_id", "song_name", "artist",
-        # day weights
         "m_weight", "t_weight", "w_weight", "r_weight", "f_weight", "s_weight", "u_weight",
-        # weather weights
         "nice_weight", "gloomy_weight", "cold_weight",
-        # time weights  
         "morning_weight", "afternoon_weight", "night_weight",
-        # location weights
         "home_weight", "gym_weight", "commute_weight", "work_weight", 
         "school_weight", "cafe_weight", "library_weight", "other_weight"
     ]
     
-    res = (
-        supabase_client
-        .table("songs")
-        .select(", ".join(cols))
-        .eq("user_id", user_id)
-        .execute()
-    )
+    res = supabase_client.table("songs").select(", ".join(cols)).eq("user_id", user_id).execute()
     songs = res.data or []
 
     # Weight mapping
@@ -102,53 +144,27 @@ def get_top_songs_for_context(supabase_client, user_id, context, limit=30):
     
     return songs[:limit]
 
-# --- Get Spotify recommendations ---
-def get_spotify_recommendations(seed_tracks: List[str], token: str, limit: int = 10) -> List[Dict]:
-    """Get recommendations from Spotify based on seed tracks"""
-    if not seed_tracks:
-        return []
-    
-    # Spotify API allows max 5 seed tracks
-    seeds = seed_tracks[:5]
-    
-    headers = {"Authorization": f"Bearer {token}"}
-    params = {
-        "seed_tracks": ",".join(seeds),
-        "limit": limit,
-        "market": "US"
-    }
-    
-    try:
-        response = requests.get(
-            "https://api.spotify.com/v1/recommendations",
-            headers=headers,
-            params=params
-        )
-        response.raise_for_status()
-        
-        recommendations = []
-        for track in response.json().get("tracks", []):
-            recommendations.append({
-                "song_id": track["id"],
-                "song_name": track["name"],
-                "artist": ", ".join([artist["name"] for artist in track["artists"]])
-            })
-        
-        return recommendations
-        
-    except Exception as e:
-        print(f"❌ Error getting Spotify recommendations: {e}")
-        return []
-
-# --- Update playlist with ambient logic ---
-def update_playlist_ambient(playlist: Dict, spotify_token: str):
-    """Update a single playlist with ambient curation logic"""
+# --- Update both database AND Spotify playlist ---
+def update_playlist_ambient(playlist: Dict):
+    """Update playlist in database AND sync changes to Spotify"""
     playlist_id = playlist["playlist_id"]
     user_id = playlist["user_id"]
+    spotify_playlist_id = playlist["spotify_playlist_id"]
+    refresh_token = playlist["refresh_token"]
     
-    print(f"\n🎵 Updating playlist {playlist_id[:8]}... for user {user_id[:8]}...")
+    print(f"\nUpdating playlist {playlist_id[:8]} for user {user_id[:8]}...")
     
-    # 1) Get current playlist songs
+    if not refresh_token:
+        print(f"No refresh token for user {user_id[:8]}, skipping Spotify sync")
+        return
+    
+    # Get user's access token
+    access_token = get_user_access_token(user_id, refresh_token)
+    if not access_token:
+        print(f"Could not get access token for user {user_id[:8]}")
+        return
+    
+    # 1) Get current playlist songs from database
     current_songs_res = (
         supabase
         .table("playlist_songs")
@@ -161,21 +177,14 @@ def update_playlist_ambient(playlist: Dict, spotify_token: str):
     current_songs = current_songs_res.data or []
     current_song_ids = {song["song_id"] for song in current_songs}
     
-    print(f"📊 Current playlist has {len(current_songs)} songs")
+    print(f"Current playlist has {len(current_songs)} songs")
     
     # 2) Get top-weighted songs for this context
     top_context_songs = get_top_songs_for_context(supabase, user_id, playlist, limit=25)
-    print(f"🎯 Found {len(top_context_songs)} top context songs")
+    print(f"Found {len(top_context_songs)} top context songs")
     
-    # 3) Get Spotify recommendations based on current high-weight songs
-    seed_tracks = [song["song_id"] for song in top_context_songs[:5]]
-    spotify_recs = get_spotify_recommendations(seed_tracks, spotify_token, limit=10)
-    print(f"🎼 Got {len(spotify_recs)} Spotify recommendations")
-    
-    # 4) Combine and prioritize new songs
+    # 3) Find new candidates to add
     new_candidates = []
-    
-    # Add top context songs not already in playlist
     for song in top_context_songs:
         if song["song_id"] not in current_song_ids:
             new_candidates.append({
@@ -186,48 +195,51 @@ def update_playlist_ambient(playlist: Dict, spotify_token: str):
                 "priority": song["context_score"]
             })
     
-    # Add Spotify recommendations
-    for song in spotify_recs:
-        if song["song_id"] not in current_song_ids:
-            new_candidates.append({
-                "song_id": song["song_id"],
-                "song_name": song["song_name"],
-                "artist": song["artist"],
-                "source": "spotify_recommendation",
-                "priority": 1.0  # Lower priority than context-weighted
-            })
-    
     # Sort candidates by priority
     new_candidates.sort(key=lambda x: x["priority"], reverse=True)
     
     if not new_candidates:
-        print("ℹ️ No new songs to add to this playlist")
+        print("No new songs to add to this playlist")
         return
     
-    # 5) Calculate how many songs to add/remove to maintain 30 songs
+    # 4) Calculate how many songs to add/remove to maintain 30 songs
     TARGET_SIZE = 30
     current_count = len(current_songs)
     
-    if current_count >= TARGET_SIZE:
-        # Need to remove some songs first
-        songs_to_remove = current_count - TARGET_SIZE + min(len(new_candidates), 5)
-        
-        # Remove lowest-ranked songs (highest rank numbers)
-        songs_to_remove_list = sorted(current_songs, key=lambda x: x["rank"], reverse=True)[:songs_to_remove]
-        
-        for song in songs_to_remove_list:
-            supabase.table("playlist_songs").delete().eq("playlist_id", playlist_id).eq("song_id", song["song_id"]).eq("user_id", user_id).execute()
-        
-        print(f"🗑️ Removed {len(songs_to_remove_list)} songs to make room")
-        current_count -= len(songs_to_remove_list)
+    # Prepare final track list for Spotify
+    final_tracks = []
     
-    # 6) Add new songs
-    songs_to_add = min(len(new_candidates), TARGET_SIZE - current_count)
+    if current_count >= TARGET_SIZE:
+        # Keep top-ranked songs, replace bottom ones
+        songs_to_keep = min(TARGET_SIZE - len(new_candidates[:5]), current_count)
+        kept_songs = sorted(current_songs, key=lambda x: x["rank"])[:songs_to_keep]
+        final_tracks.extend([f"spotify:track:{song['song_id']}" for song in kept_songs])
+        
+        # Remove old songs from database
+        songs_to_remove = current_count - songs_to_keep
+        if songs_to_remove > 0:
+            songs_to_remove_list = sorted(current_songs, key=lambda x: x["rank"], reverse=True)[:songs_to_remove]
+            for song in songs_to_remove_list:
+                supabase.table("playlist_songs").delete().eq("playlist_id", playlist_id).eq("song_id", song["song_id"]).eq("user_id", user_id).execute()
+            print(f"Removed {len(songs_to_remove_list)} old songs from database")
+    else:
+        # Keep all current songs
+        final_tracks.extend([f"spotify:track:{song['song_id']}" for song in current_songs])
+    
+    # 5) Add new songs
+    songs_to_add = min(len(new_candidates), TARGET_SIZE - len(final_tracks))
     
     if songs_to_add > 0:
         context_str = f"{playlist['weather_category']} {playlist['day_of_week_category']} {playlist['time_of_day_category']} {playlist['location_category']}"
         
-        # Upsert new songs into songs table first
+        # Add new tracks to Spotify list
+        new_track_uris = []
+        for candidate in new_candidates[:songs_to_add]:
+            track_uri = f"spotify:track:{candidate['song_id']}"
+            final_tracks.append(track_uri)
+            new_track_uris.append(track_uri)
+        
+        # Upsert new songs into songs table
         songs_to_upsert = []
         for candidate in new_candidates[:songs_to_add]:
             songs_to_upsert.append({
@@ -235,7 +247,6 @@ def update_playlist_ambient(playlist: Dict, spotify_token: str):
                 "song_name": candidate["song_name"],
                 "artist": candidate["artist"],
                 "user_id": user_id,
-                # Initialize weights to 0
                 "m_weight": 0.0, "t_weight": 0.0, "w_weight": 0.0, "r_weight": 0.0,
                 "f_weight": 0.0, "s_weight": 0.0, "u_weight": 0.0,
                 "nice_weight": 0.0, "gloomy_weight": 0.0, "cold_weight": 0.0,
@@ -248,46 +259,70 @@ def update_playlist_ambient(playlist: Dict, spotify_token: str):
         if songs_to_upsert:
             supabase.table("songs").upsert(songs_to_upsert, on_conflict="song_id,user_id").execute()
         
-        # Add to playlist_songs
+        # Add to playlist_songs in database
         playlist_entries = []
+        current_max_rank = max([s["rank"] for s in current_songs]) if current_songs else 0
+        
         for idx, candidate in enumerate(new_candidates[:songs_to_add]):
             playlist_entries.append({
                 "playlist_id": playlist_id,
                 "user_id": user_id,
                 "song_id": candidate["song_id"],
-                "rank": current_count + idx + 1,
+                "rank": current_max_rank + idx + 1,
                 "context_snapshot": context_str,
                 "source": candidate["source"]
             })
         
         supabase.table("playlist_songs").upsert(playlist_entries).execute()
-        print(f"➕ Added {len(playlist_entries)} new songs")
+        print(f"Added {len(playlist_entries)} new songs to database")
     
-    # 7) Update playlist metadata
+    # 6) CRITICAL: Update the actual Spotify playlist
+    try:
+        headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
+        
+        # Replace all tracks in the Spotify playlist
+        replace_url = f"https://api.spotify.com/v1/playlists/{spotify_playlist_id}/tracks"
+        replace_data = {"uris": final_tracks}
+        
+        replace_response = requests.put(replace_url, headers=headers, json=replace_data)
+        
+        if replace_response.status_code == 201:
+            print(f"Successfully updated Spotify playlist with {len(final_tracks)} tracks")
+        else:
+            print(f"Failed to update Spotify playlist: {replace_response.status_code} - {replace_response.text}")
+            return
+            
+    except Exception as e:
+        print(f"Error updating Spotify playlist: {e}")
+        return
+    
+    # 7) Update playlist metadata in database
     supabase.table("personalized_playlists").update({
         "last_updated": datetime.utcnow().isoformat()
     }).eq("playlist_id", playlist_id).eq("user_id", user_id).execute()
     
-    print(f"✅ Updated playlist {playlist_id[:8]}...")
+    print(f"Successfully updated playlist {playlist_id[:8]} both in database and Spotify")
 
 # --- MAIN BATCH JOB ---
 if __name__ == "__main__":
-    print("🌙 Starting RITMO Ambient Playlist Updates")
+    print("Starting RITMO Ambient Playlist Updates (Database + Spotify)")
     
-    spotify_token = get_spotify_token()
     exported_playlists = get_exported_playlists_to_update()
     
     if not exported_playlists:
-        print("ℹ️ No exported playlists to update")
+        print("No exported playlists to update")
         exit(0)
+    
+    updated_count = 0
     
     for playlist in exported_playlists:
         try:
-            update_playlist_ambient(playlist, spotify_token)
+            update_playlist_ambient(playlist)
+            updated_count += 1
             # Small delay to avoid rate limits
-            time.sleep(1)
+            time.sleep(2)
         except Exception as e:
-            print(f"❌ Error updating playlist {playlist['playlist_id']}: {e}")
+            print(f"Error updating playlist {playlist['playlist_id']}: {e}")
             continue
     
-    print(f"\n🎉 Completed updating {len(exported_playlists)} playlists")
+    print(f"\nCompleted updating {updated_count} playlists in both database and Spotify")
