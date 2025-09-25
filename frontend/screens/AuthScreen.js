@@ -145,41 +145,23 @@ export default function AuthScreen({ onSignIn }) {
           const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
           console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
           
-          // Step 3: Create/update user in Supabase
+          // Step 3: Try to sign in first (most users are returning)
           let user = null
           let session = null
           
-          const { data: existingUsers } = await supabase
-            .from('users')
-            .select('id')
-            .eq('id', profile.id)
+          console.log("👤 Attempting sign in for returning user...")
+          const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+            email: profile.email,
+            password: `spotify_${profile.id}_${profile.email}`,
+          })
           
-          const userExists = existingUsers && existingUsers.length > 0
-          
-          if (userExists) {
-            console.log("👤 Existing user found, signing in...")
-            const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-              email: profile.email,
-              password: `spotify_${profile.id}_${profile.email}`,
-            })
+          if (signInData?.user) {
+            // Existing user - update tokens
+            console.log("✅ Sign in successful for existing user")
+            user = signInData.user
+            session = signInData.session
             
-            if (signInError) {
-              console.warn("⚠️ Sign in failed, trying alternate password...")
-              const { data: altSignInData, error: altSignInError } = await supabase.auth.signInWithPassword({
-                email: profile.email,
-                password: `spotify_${profile.id}_temp`,
-              })
-              
-              if (altSignInError) throw altSignInError
-              
-              user = altSignInData?.user
-              session = altSignInData?.session
-            } else {
-              user = signInData?.user
-              session = signInData?.session
-            }
-            
-            if (user && tokens.refresh_token) {
+            if (tokens.refresh_token) {
               const { error: updateError } = await supabase.auth.updateUser({
                 data: {
                   spotify_access_token: tokens.access_token,
@@ -188,34 +170,56 @@ export default function AuthScreen({ onSignIn }) {
               })
               if (updateError) console.warn("⚠️ Failed to update user metadata:", updateError)
             }
-            
           } else {
-            console.log("👤 Creating new user...")
-            const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+            // Try alternate password
+            console.log("⚠️ Primary sign in failed, trying alternate password...")
+            const { data: altSignInData, error: altSignInError } = await supabase.auth.signInWithPassword({
               email: profile.email,
-              password: `spotify_${profile.id}_${profile.email}`,
-              options: {
-                data: {
-                  full_name: profile.display_name,
-                  spotify_id: profile.id,
-                  avatar_url: profile.images?.[0]?.url,
-                  spotify_access_token: tokens.access_token,
-                  spotify_refresh_token: tokens.refresh_token || 'PENDING_REFRESH_TOKEN',
-                }
+              password: `spotify_${profile.id}_temp`,
+            })
+            
+            if (altSignInData?.user) {
+              user = altSignInData.user
+              session = altSignInData.session
+              
+              if (tokens.refresh_token) {
+                const { error: updateError } = await supabase.auth.updateUser({
+                  data: {
+                    spotify_access_token: tokens.access_token,
+                    spotify_refresh_token: tokens.refresh_token,
+                  }
+                })
+                if (updateError) console.warn("⚠️ Failed to update user metadata:", updateError)
               }
-            })
-            
-            if (signUpError) throw signUpError
-            
-            const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-              email: profile.email,
-              password: `spotify_${profile.id}_${profile.email}`,
-            })
-            
-            if (signInError) throw signInError
-            
-            user = signInData?.user
-            session = signInData?.session
+            } else {
+              // New user - create account
+              console.log("👤 Creating new user...")
+              const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+                email: profile.email,
+                password: `spotify_${profile.id}_${profile.email}`,
+                options: {
+                  data: {
+                    full_name: profile.display_name,
+                    spotify_id: profile.id,
+                    avatar_url: profile.images?.[0]?.url,
+                    spotify_access_token: tokens.access_token,
+                    spotify_refresh_token: tokens.refresh_token || 'PENDING_REFRESH_TOKEN',
+                  }
+                }
+              })
+              
+              if (signUpError) throw signUpError
+              
+              const { data: newSignInData, error: newSignInError } = await supabase.auth.signInWithPassword({
+                email: profile.email,
+                password: `spotify_${profile.id}_${profile.email}`,
+              })
+              
+              if (newSignInError) throw newSignInError
+              
+              user = newSignInData?.user
+              session = newSignInData?.session
+            }
           }
           
           if (user) {
