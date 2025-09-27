@@ -10,6 +10,12 @@ export default ({ config }) => ({
   scheme: 'ritmo',
   platforms: ['ios', 'android', 'web'],
   userInterfaceStyle: 'automatic',
+  updates: {
+    url: `https://u.expo.dev/${process.env.EXPO_PROJECT_ID || '0c963ad7-897d-469f-add1-eaeb49fdeca7'}`
+  },
+  runtimeVersion: {
+    policy: 'sdkVersion'
+  },
   extra: {
     SUPABASE_URL: process.env.SUPABASE_URL,
     SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
@@ -31,7 +37,6 @@ export default ({ config }) => ({
         'Ritmo uses your location even in the background to improve your music recommendations.',
       UIBackgroundModes: ['location']
     },
-    // Inject Google Maps API key for expo-location
     config: {
       googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY
     }
@@ -49,7 +54,6 @@ export default ({ config }) => ({
       'ACCESS_COARSE_LOCATION',
       'FOREGROUND_SERVICE'
     ],
-    // Inject Google Maps API key for expo-location
     config: {
       googleMaps: {
         apiKey: process.env.GOOGLE_MAPS_API_KEY
@@ -75,7 +79,6 @@ export default ({ config }) => ({
     'expo-localization',
     'expo-web-browser',
     'expo-secure-store',
-    // Removed expo-location plugin to avoid Google Maps injection errors.
   ],
   experiments: {
     typedRoutes: true
