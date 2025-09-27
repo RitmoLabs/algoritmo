@@ -156,7 +156,7 @@ export default function AuthScreen({ onSignIn }) {
           })
           
           if (signInData?.user) {
-            // Existing user - update tokens
+            // Existing user - update tokens and profile data
             console.log("✅ Sign in successful for existing user")
             user = signInData.user
             session = signInData.session
@@ -164,6 +164,7 @@ export default function AuthScreen({ onSignIn }) {
             if (tokens.refresh_token) {
               const { error: updateError } = await supabase.auth.updateUser({
                 data: {
+                  full_name: profile.display_name,
                   spotify_access_token: tokens.access_token,
                   spotify_refresh_token: tokens.refresh_token,
                 }
@@ -185,6 +186,7 @@ export default function AuthScreen({ onSignIn }) {
               if (tokens.refresh_token) {
                 const { error: updateError } = await supabase.auth.updateUser({
                   data: {
+                    full_name: profile.display_name,
                     spotify_access_token: tokens.access_token,
                     spotify_refresh_token: tokens.refresh_token,
                   }

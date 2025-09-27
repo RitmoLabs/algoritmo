@@ -23,6 +23,9 @@ export default function HomeScreen() {
     
     const handleAppStateChange = (nextAppState) => {
       if (nextAppState === 'active') {
+        // Recalculate greeting and context when app becomes active
+        fetchUserAndContext()
+        
         // Start polling when app becomes active
         pollInterval = setInterval(() => {
           fetchUserAndContext()
