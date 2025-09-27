@@ -13,9 +13,7 @@ export default ({ config }) => ({
   updates: {
     url: `https://u.expo.dev/${process.env.EXPO_PROJECT_ID || '0c963ad7-897d-469f-add1-eaeb49fdeca7'}`
   },
-  runtimeVersion: {
-    policy: 'sdkVersion'
-  },
+  runtimeVersion: '1.0.0',
   extra: {
     SUPABASE_URL: process.env.SUPABASE_URL,
     SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
