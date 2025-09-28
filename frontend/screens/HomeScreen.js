@@ -320,7 +320,8 @@ export default function HomeScreen() {
   }
 
   const displayName = user?.user_metadata?.full_name || 'there'
-  Alert.alert('DEBUG', `All user fields: ${JSON.stringify(user, null, 2)}`)
+  console.log('HomeScreen user state:', user)
+  Alert.alert('DEBUG', `User state: ${user ? 'exists' : 'null'}\nType: ${typeof user}`)
 
   return (
     <LinearGradient colors={['#040306', '#131624']} style={styles.container}>

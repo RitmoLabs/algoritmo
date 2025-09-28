@@ -117,10 +117,14 @@ export default function App() {
       })
 
       // Check for existing session on app start
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session?.user) {
-        console.log("🎯 Initial session found")
-        await handleUserSession(session.user, deviceTimezone, setUser)
+      console.log("Checking for existing session...")
+      const { data: { session: initialSession }, error } = await supabase.auth.getSession()
+      console.log("Session check result:", initialSession ? 'found' : 'none', error ? error.message : 'no error')
+      if (initialSession?.user) {
+        console.log("Initial session found, user ID:", initialSession.user.id)
+        await handleUserSession(initialSession.user, deviceTimezone, setUser)
+      } else {
+        console.log("No session found on startup")
       }
 
       return () => subscription.unsubscribe()
