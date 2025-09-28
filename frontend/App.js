@@ -118,29 +118,8 @@ export default function App() {
       }
     })
 
-    // Check for existing session
+    // Initialize session restoration - let onAuthStateChange handle all user state
     supabase.auth.getSession()
-      .then(async ({ data: { session } }) => {
-        if (session?.user) {
-          console.log("🎯 Existing session found")
-          
-          // Get fresh user data with metadata
-          const { data: { user: freshUser } } = await supabase.auth.getUser()
-          
-          if (freshUser) {
-            // Ensure timezone for existing session
-            const timezoneSaved = await ensureTimezoneIsSaved(freshUser.id, deviceTimezone)
-            
-            if (timezoneSaved) {
-              await new Promise(resolve => setTimeout(resolve, 1000))
-            }
-            
-            setUser(freshUser)
-            LocationService.startTracking(freshUser.id)
-            NotificationService.setupNotifications(freshUser.id)
-          }
-        }
-      })
       .catch(err => console.warn("⚠️ getSession() failed:", err.message))
 
     return () => subscription.unsubscribe()
