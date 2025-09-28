@@ -273,7 +273,7 @@ export default function HomeScreen() {
 
       if (result.success) {
         // Track the successful Spotify creation - this is a strong positive signal
-        await PlaylistInteractionService.trackSpotifyCreation(user.id, playlist.playlist_id)
+        await PlaylistInteractionService.boostPlaylistSongWeights(user.id, playlist.playlist_id)
         
         Alert.alert(
           'Playlist Created!',
@@ -311,7 +311,7 @@ export default function HomeScreen() {
       console.error('Error creating Spotify playlist:', error)
       Alert.alert(
         'Connection Error',
-        'Failed to connect to Spotify. Please make sure you\'re connected to the internet and try again.',
+        'Failed to connect to Spotify. Please make sure you are connected to the internet and try again.',
         [{ text: 'OK' }]
       )
     } finally {
@@ -319,9 +319,9 @@ export default function HomeScreen() {
     }
   }
 
-  const displayName = user?.user_metadata?.full_name || 'there'
-  console.log('HomeScreen user state:', user)
-  Alert.alert('DEBUG', `User state: ${user ? 'exists' : 'null'}\nType: ${typeof user}`)
+  const displayName = user?.user_metadata?.full_name || 
+                     user?.email?.split('@')[0] || 
+                     'there'
 
   return (
     <LinearGradient colors={['#040306', '#131624']} style={styles.container}>
