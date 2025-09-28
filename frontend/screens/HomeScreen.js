@@ -320,9 +320,7 @@ export default function HomeScreen() {
   }
 
   const displayName = user?.user_metadata?.full_name || 'there'
-  if (!user?.user_metadata?.full_name) {
-    Alert.alert('DEBUG', `full_name is missing. User metadata: ${JSON.stringify(user?.user_metadata)}`)
-  }
+  Alert.alert('DEBUG', `All user fields: ${JSON.stringify(user, null, 2)}`)
 
   return (
     <LinearGradient colors={['#040306', '#131624']} style={styles.container}>
