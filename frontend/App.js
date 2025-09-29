@@ -16,7 +16,6 @@ import BottomTabs from './navigation/BottomTabs'
 const ensureTimezoneIsSaved = async (userId, timezone) => {
   console.log(`🕐 Ensuring timezone ${timezone} is saved for user ${userId}`)
   
-  // First, save the timezone
   const { error: updateError } = await supabase
     .from('users')
     .upsert(
@@ -32,7 +31,6 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
     return false
   }
   
-  // Now VERIFY it was actually saved
   const { data: verifyData, error: verifyError } = await supabase
     .from('users')
     .select('timezone')
@@ -46,7 +44,6 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
   
   console.log("✅ Timezone verified in database:", verifyData.timezone)
   
-  // If it's still UTC or wrong, try again
   if (!verifyData.timezone || verifyData.timezone === 'UTC') {
     console.warn("⚠️ Timezone is still UTC, trying again...")
     
@@ -56,10 +53,8 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
       .eq('id', userId)
     
     if (!retryError) {
-      // Wait a bit for database to process
       await new Promise(resolve => setTimeout(resolve, 500))
       
-      // Verify again
       const { data: retryVerify } = await supabase
         .from('users')
         .select('timezone')
@@ -74,66 +69,65 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
   return verifyData.timezone === timezone
 }
 
-const handleUserSession = async (u, deviceTimezone, setUser) => {
-  if (u) {
-    console.log("✅ User authenticated:", u.id)
-    
-    const timezoneSaved = await ensureTimezoneIsSaved(u.id, deviceTimezone)
-    
-    if (timezoneSaved) {
-      console.log("✅ Timezone confirmed, starting services...")
-      await new Promise(resolve => setTimeout(resolve, 1000))
-      LocationService.startTracking(u.id)
-      NotificationService.setupNotifications(u.id)
-    } else {
-      console.error("❌ Failed to save timezone, starting services anyway...")
-      LocationService.startTracking(u.id)
-    }
-    
-    setUser(u)
-  } else {
-    console.log("❌ User logged out")
-    LocationService.stopTracking()
-    setUser(null)
-  }
-}
-
 export default function App() {
   const [user, setUser] = useState(null)
 
   useEffect(() => {
-    const initializeAuth = async () => {
-      console.log("🚀 App mounted")
+    console.log("🚀 App mounted")
+    
+    const calendars = Localization.getCalendars()
+    const deviceTimezone = calendars?.[0]?.timeZone || Localization.timezone || 'America/New_York'
+    console.log("🌍 Device timezone:", deviceTimezone)
+
+    // Subscribe to auth state changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      console.log(`📲 Auth event: ${event}`)
       
-      // Get device timezone
-      const calendars = Localization.getCalendars()
-      const deviceTimezone = calendars?.[0]?.timeZone || Localization.timezone || 'America/New_York'
-      console.log("🌍 Device timezone:", deviceTimezone)
-
-      // Subscribe to auth state changes
-      const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-        console.log(`📲 Auth event: ${event}`)
-        await handleUserSession(session?.user, deviceTimezone, setUser)
-      })
-
-      // Check for existing session on app start
-      console.log("Checking for existing session...")
-      const { data: { session: initialSession }, error } = await supabase.auth.getSession()
-      console.log("Session check result:", initialSession ? 'found' : 'none', error ? error.message : 'no error')
-      if (initialSession?.user) {
-        console.log("Initial session found, user ID:", initialSession.user.id)
-        await handleUserSession(initialSession.user, deviceTimezone, setUser)
+      const u = session?.user
+      if (u) {
+        console.log("✅ User authenticated:", u.id)
+        
+        const timezoneSaved = await ensureTimezoneIsSaved(u.id, deviceTimezone)
+        
+        if (timezoneSaved) {
+          console.log("✅ Timezone confirmed, starting services...")
+          await new Promise(resolve => setTimeout(resolve, 1000))
+          LocationService.startTracking(u.id)
+          NotificationService.setupNotifications(u.id)
+        } else {
+          console.error("❌ Failed to save timezone, starting services anyway...")
+          LocationService.startTracking(u.id)
+        }
+        
+        setUser(u)
       } else {
-        console.log("No session found on startup")
+        console.log("❌ User logged out")
+        LocationService.stopTracking()
+        setUser(null)
       }
+    })
 
-      return () => subscription.unsubscribe()
-    }
+    // Check for existing session
+    supabase.auth.getSession()
+      .then(async ({ data: { session } }) => {
+        if (session?.user) {
+          console.log("🎯 Found existing session")
+          const timezoneSaved = await ensureTimezoneIsSaved(session.user.id, deviceTimezone)
+          
+          if (timezoneSaved) {
+            await new Promise(resolve => setTimeout(resolve, 1000))
+          }
+          
+          setUser(session.user)
+          LocationService.startTracking(session.user.id)
+          NotificationService.setupNotifications(session.user.id)
+        } else {
+          console.log("❌ No existing session found")
+        }
+      })
+      .catch(err => console.warn("⚠️ getSession() failed:", err.message))
 
-    const cleanup = initializeAuth()
-    return () => {
-      cleanup.then(fn => fn && fn())
-    }
+    return () => subscription.unsubscribe()
   }, [])
 
   return (
