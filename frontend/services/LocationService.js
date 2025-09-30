@@ -121,6 +121,10 @@ class LocationService {
         } else {
           console.log('✅ Saved location data successfully');
           this.lastKnownLocation = { latitude, longitude };
+          
+          // Wait a moment for database to process the insert
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          
           await this.triggerPlaylistGeneration(userId);
         }
         
