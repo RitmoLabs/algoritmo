@@ -1,5 +1,6 @@
 //LocationService.js
 import * as Location from 'expo-location';
+import { Alert } from 'react-native';
 import { supabase } from '../supabase.js';
 import Constants from 'expo-constants';
 
@@ -115,6 +116,8 @@ class LocationService {
     
         if (error) {
           console.error('❌ Failed to update user location:', error);
+          Alert.alert('Location Insert Failed', JSON.stringify(error));
+          return;
         } else {
           console.log('✅ Saved location data successfully');
           this.lastKnownLocation = { latitude, longitude };
