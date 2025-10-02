@@ -141,12 +141,12 @@ def handle_location_update():
         print(f"📱 Received location update for user: {user_id}")
 
         # 1. Get the raw location record that the app just inserted
-        latest_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).single().execute()
+        latest_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
 
         if not latest_res.data:
-            return jsonify({"message": "No location data found for user"}), 404
+            return jsonify({"error": "No location data found for user"}), 404
 
-        location = latest_res.data
+        location = latest_res.data[0] 
         lat = location['latitude']
         lng = location['longitude']
         
