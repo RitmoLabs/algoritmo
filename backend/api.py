@@ -134,26 +134,24 @@ def handle_location_update():
     try:
         data = request.json
         user_id = data.get('user_id')
+        location_data = data.get('location_data')
 
         if not user_id:
             return jsonify({"error": "user_id is required"}), 400
+        
+        if not location_data:
+            return jsonify({"error": "location_data is required"}), 400
 
         print(f"📱 Received location update for user: {user_id}")
 
-        # 1. Get the raw location record that the app just inserted
-        latest_res = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
-
-        if not latest_res.data:
-            return jsonify({"error": "No location data found for user"}), 404
-
-        location = latest_res.data[0] 
-        lat = location['latitude']
-        lng = location['longitude']
+        # Use the location data sent directly from mobile app
+        lat = location_data['latitude']
+        lng = location_data['longitude']
         
-        print(f"📍 Processing raw location: {lat}, {lng}")
+        print(f"📍 Processing location: {lat}, {lng}")
 
         # 2. Get mobile app's category first
-        mobile_category = location.get('location_category', 'Other')
+        mobile_category = location_data.get('location_category', 'Other')
         
         # Only use Places API if mobile detected stationary location
         if mobile_category == "Other":
@@ -169,8 +167,8 @@ def handle_location_update():
         print(f"🌤️ Weather: {weather_data}")
 
         # 3. Get time context from mobile
-        mobile_time_category = location.get('time_of_day_category', 'afternoon')
-        mobile_day_category = location.get('day_of_week_category', 4)
+        mobile_time_category = location_data.get('time_of_day_category', 'afternoon')
+        mobile_day_category = location_data.get('day_of_week_category', 4)
 
         # 4. Build the complete context object with weather inheritance for commutes
         if location_category == "Commute":
@@ -209,9 +207,9 @@ def handle_location_update():
             'weather_category': context['weather_category'],
             'time_of_day_category': context['time_of_day_category'],
             'day_of_week_category': context['day_of_week_category'],
-            'time_of_day': location.get('time_of_day', 12),  # Use mobile app's hour
-            'day_of_week': location.get('day_of_week', 'Thursday')  # Use mobile app's day name
-        }).eq('id', location['id']).execute()
+            'time_of_day': location_data.get('time_of_day', 12),
+            'day_of_week': location_data.get('day_of_week', 'Thursday')
+        }).eq('user_id', user_id).eq('timestamp', location_data['timestamp']).execute()
 
         print("✅ Enriched location record with all categories")
         
