@@ -130,7 +130,7 @@ def debug_env():
 
 @app.route('/api/location-update', methods=['POST'])
 def handle_location_update():
-    """Called by mobile app when a significant move is detected"""
+    """Called by mobile app when a significant move is detected OR by HomeScreen for playlist refresh"""
     try:
         data = request.json
         print(f"📥 Received raw request data: {data}")
@@ -141,12 +141,32 @@ def handle_location_update():
         if not user_id:
             return jsonify({"error": "user_id is required"}), 400
         
+        # NEW: If location_data is missing, fetch the most recent location from database
         if not location_data:
-            return jsonify({"error": "location_data is required"}), 400
+            print(f"📍 No location_data provided, fetching latest from database for user {user_id}")
+            
+            latest_location = supabase.table("user_locations").select("*").eq("user_id", user_id).order("timestamp", desc=True).limit(1).execute()
+            
+            if not latest_location.data:
+                return jsonify({"error": "No location data found for user"}), 404
+            
+            # Use the most recent location from database
+            location_record = latest_location.data[0]
+            location_data = {
+                'latitude': location_record['latitude'],
+                'longitude': location_record['longitude'],
+                'location_category': location_record.get('location_category', 'Other'),
+                'time_of_day_category': location_record.get('time_of_day_category', 'afternoon'),
+                'day_of_week_category': location_record.get('day_of_week_category', 4),
+                'time_of_day': location_record.get('time_of_day', 12),
+                'day_of_week': location_record.get('day_of_week', 'Thursday'),
+                'timestamp': location_record['timestamp']
+            }
+            print(f"✅ Using cached location data from database")
 
         print(f"📱 Received location update for user: {user_id}")
 
-        # Use the location data sent directly from mobile app
+        # Use the location data sent directly from mobile app or fetched from database
         lat = location_data['latitude']
         lng = location_data['longitude']
         

@@ -245,6 +245,13 @@ export default function HomeScreen() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId })
       })
+      
+      if (!response.ok) {
+        const errorData = await response.json()
+        console.error('Manual trigger failed:', errorData)
+        return
+      }
+      
       const result = await response.json()
       console.log('Manual trigger response:', result)
       
