@@ -122,10 +122,8 @@ class LocationService {
           console.log('✅ Saved location data successfully');
           this.lastKnownLocation = { latitude, longitude };
           
-          // Wait for database to process the insert
-          await new Promise(resolve => setTimeout(resolve, 3000));
-          
-          await this.triggerPlaylistGeneration(userId);
+          // Pass the location data directly to backend
+          await this.triggerPlaylistGeneration(userId, data);
         }
         
         this.lastKnownCategory = finalCategory;
@@ -138,13 +136,16 @@ class LocationService {
     }
   }
 
-  static async triggerPlaylistGeneration(userId) {
+  static async triggerPlaylistGeneration(userId, locationData) {
     try {
       console.log('🎵 Triggering playlist generation...');
       const response = await fetch('https://ritmo-api.onrender.com/api/location-update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId })
+        body: JSON.stringify({ 
+          user_id: userId,
+          location_data: locationData
+        })
       });
       const result = await response.json();
       console.log('🎵 Render response:', result);
