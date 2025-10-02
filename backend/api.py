@@ -133,8 +133,10 @@ def handle_location_update():
     """Called by mobile app when a significant move is detected"""
     try:
         data = request.json
+        print(f"📥 Received raw request data: {data}")
         user_id = data.get('user_id')
         location_data = data.get('location_data')
+        print(f"📥 user_id: {user_id}, location_data: {location_data}")
 
         if not user_id:
             return jsonify({"error": "user_id is required"}), 400

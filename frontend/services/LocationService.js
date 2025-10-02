@@ -139,6 +139,7 @@ class LocationService {
   static async triggerPlaylistGeneration(userId, locationData) {
     try {
       console.log('🎵 Triggering playlist generation...');
+      console.log('📤 Sending data:', JSON.stringify({ user_id: userId, location_data: locationData }));
       const response = await fetch('https://ritmo-api.onrender.com/api/location-update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
