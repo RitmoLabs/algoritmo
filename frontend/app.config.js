@@ -29,11 +29,9 @@ export default ({ config }) => ({
     supportsTablet: true,
     bundleIdentifier: 'com.testuser.ritmo',
     infoPlist: {
-      NSLocationWhenInUseUsageDescription:
-        'Ritmo uses your location to personalize music playlists based on your environment.',
-      NSLocationAlwaysAndWhenInUseUsageDescription:
-        'Ritmo uses your location even in the background to improve your music recommendations.',
-      UIBackgroundModes: ['location']
+      NSLocationWhenInUseUsageDescription: 'RITMO uses your location to create personalized playlists based on where you are - home, gym, commute, or cafe.',
+      NSLocationAlwaysAndWhenInUseUsageDescription: 'RITMO tracks your location in the background to label every song you listen to with accurate context, building perfect ambient playlists over time. Your location data is private and only used for personalization.',
+      UIBackgroundModes: ['location', 'fetch']
     },
     config: {
       googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY
@@ -50,7 +48,9 @@ export default ({ config }) => ({
     permissions: [
       'ACCESS_FINE_LOCATION',
       'ACCESS_COARSE_LOCATION',
-      'FOREGROUND_SERVICE'
+      'ACCESS_BACKGROUND_LOCATION',
+      'FOREGROUND_SERVICE',
+      'FOREGROUND_SERVICE_LOCATION'
     ],
     config: {
       googleMaps: {
@@ -77,6 +77,12 @@ export default ({ config }) => ({
     'expo-localization',
     'expo-web-browser',
     'expo-secure-store',
+    [
+      'expo-location',
+      {
+        locationAlwaysAndWhenInUsePermission: 'RITMO tracks your location in the background to label every song you listen to with accurate context, building perfect ambient playlists over time.'
+      }
+    ]
   ],
   experiments: {
     typedRoutes: true

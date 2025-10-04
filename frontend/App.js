@@ -1,4 +1,4 @@
-// App.js - Fixed to ensure timezone is committed before location tracking
+// App.js - With two-stage permission flow
 
 import { LogBox } from 'react-native'
 LogBox.ignoreAllLogs()
@@ -6,9 +6,11 @@ import 'react-native-url-polyfill/auto'
 import React, { useState, useEffect } from 'react'
 import { NavigationContainer } from '@react-navigation/native'
 import * as Localization from 'expo-localization'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { supabase } from './supabase'
 import LocationService from './services/LocationService'
 import NotificationService from './services/NotificationService'
+import PermissionEducationModal from './components/PermissionEducationModal'
 
 import AuthScreen from './screens/AuthScreen'
 import BottomTabs from './navigation/BottomTabs'
@@ -71,6 +73,8 @@ const ensureTimezoneIsSaved = async (userId, timezone) => {
 
 export default function App() {
   const [user, setUser] = useState(null)
+  const [showPermissionModal, setShowPermissionModal] = useState(false)
+  const [permissionStep, setPermissionStep] = useState(1)
 
   useEffect(() => {
     console.log("🚀 App mounted")
@@ -90,13 +94,14 @@ export default function App() {
         const timezoneSaved = await ensureTimezoneIsSaved(u.id, deviceTimezone)
         
         if (timezoneSaved) {
-          console.log("✅ Timezone confirmed, starting services...")
+          console.log("✅ Timezone confirmed, checking permissions...")
           await new Promise(resolve => setTimeout(resolve, 1000))
-          LocationService.startTracking(u.id)
-          NotificationService.setupNotifications(u.id)
+          
+          // Check if we need to show permission flow
+          await handlePermissionFlow(u.id)
         } else {
-          console.error("❌ Failed to save timezone, starting services anyway...")
-          LocationService.startTracking(u.id)
+          console.error("❌ Failed to save timezone, showing permissions anyway...")
+          await handlePermissionFlow(u.id)
         }
         
         setUser(u)
@@ -119,8 +124,7 @@ export default function App() {
           }
           
           setUser(session.user)
-          LocationService.startTracking(session.user.id)
-          NotificationService.setupNotifications(session.user.id)
+          await handlePermissionFlow(session.user.id)
         } else {
           console.log("❌ No existing session found")
         }
@@ -130,9 +134,77 @@ export default function App() {
     return () => subscription.unsubscribe()
   }, [])
 
+  const handlePermissionFlow = async (userId) => {
+    try {
+      // Check if user has already completed permission flow
+      const hasCompletedPermissions = await AsyncStorage.getItem('hasCompletedPermissions')
+      
+      if (hasCompletedPermissions === 'true') {
+        console.log("✅ Permissions already granted, starting tracking")
+        await LocationService.startBackgroundTracking(userId)
+        NotificationService.setupNotifications(userId)
+        return
+      }
+
+      // Show first permission modal
+      setPermissionStep(1)
+      setShowPermissionModal(true)
+    } catch (error) {
+      console.error("❌ Error checking permissions:", error)
+    }
+  }
+
+  const handlePermissionModalContinue = async () => {
+    try {
+      if (permissionStep === 1) {
+        // First step - request foreground permission
+        setShowPermissionModal(false)
+        
+        const permissions = await LocationService.requestPermissions()
+        
+        if (permissions.foreground) {
+          console.log("✅ Foreground permission granted")
+          // Show second modal immediately
+          setPermissionStep(2)
+          setShowPermissionModal(true)
+        } else {
+          console.warn("⚠️ Foreground permission denied")
+          // Still proceed but tracking won't work
+          await AsyncStorage.setItem('hasCompletedPermissions', 'true')
+        }
+      } else {
+        // Second step - request background permission
+        setShowPermissionModal(false)
+        
+        const backgroundGranted = await LocationService.requestBackgroundPermission()
+        
+        if (backgroundGranted) {
+          console.log("✅ Background permission granted, starting tracking")
+          await LocationService.startBackgroundTracking(user.id)
+          NotificationService.setupNotifications(user.id)
+        } else {
+          console.warn("⚠️ Background permission denied - limited tracking")
+          // Still save completion status
+        }
+        
+        await AsyncStorage.setItem('hasCompletedPermissions', 'true')
+      }
+    } catch (error) {
+      console.error("❌ Error handling permissions:", error)
+    }
+  }
+
   return (
-    <NavigationContainer>
-      {user ? <BottomTabs /> : <AuthScreen onSignIn={setUser} />}
-    </NavigationContainer>
+    <>
+      <NavigationContainer>
+        {user ? <BottomTabs /> : <AuthScreen onSignIn={setUser} />}
+      </NavigationContainer>
+      
+      <PermissionEducationModal
+        visible={showPermissionModal}
+        onContinue={handlePermissionModalContinue}
+        step={permissionStep}
+      />
+    </>
   )
 }
