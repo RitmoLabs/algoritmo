@@ -10,7 +10,7 @@ from main import generate_playlist_for_user_context
 load_dotenv()
 
 # Initialize Supabase client
-supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
+supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
 
 def get_active_listeners():
     """Fetches all users who are currently marked as active."""

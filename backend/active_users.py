@@ -12,7 +12,7 @@ from multiprocessing import Process
 print("🚀 SCRIPT STARTING: Active User Tracking Manager")
 
 load_dotenv()
-supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY"))
+supabase = create_client(os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
 
 running_processes = {}
 
