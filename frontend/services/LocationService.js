@@ -1,4 +1,4 @@
-//LocationService.js - With background location support
+//LocationService.js - With background location support and commute timer fix
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Alert } from 'react-native';
@@ -11,6 +11,8 @@ class LocationService {
   static isTracking = false;
   static lastKnownCategory = null;
   static commuteStopTime = null;
+  static commuteGracePeriodTimer = null;
+  static currentUserId = null;
 
   static async requestPermissions() {
     // Request foreground permission first
@@ -62,6 +64,8 @@ class LocationService {
       console.log('Processing location update...');
       console.log(`DEBUG: commuteStopTime = ${this.commuteStopTime}, lastKnownCategory = ${this.lastKnownCategory}`);
 
+      this.currentUserId = userId; // Store for timer callback
+
       const { latitude, longitude } = location.coords;
       
       const speed_mps = location.coords.speed;
@@ -79,12 +83,32 @@ class LocationService {
         finalCategory = "Commute";
         this.commuteStopTime = null;
         shouldUpdateDatabase = true;
+        
+        // Clear any existing grace period timer since we're moving again
+        if (this.commuteGracePeriodTimer) {
+          clearTimeout(this.commuteGracePeriodTimer);
+          this.commuteGracePeriodTimer = null;
+        }
+        
         console.log(`Speed detected. Setting context to Commute.`);
       } 
       else if (this.lastKnownCategory === "Commute") {
         if (this.commuteStopTime === null) {
           this.commuteStopTime = Date.now();
           console.log(`Starting commute stop timer`);
+          
+          // NEW: Schedule a forced check after grace period expires
+          if (this.commuteGracePeriodTimer) {
+            clearTimeout(this.commuteGracePeriodTimer);
+          }
+          this.commuteGracePeriodTimer = setTimeout(async () => {
+            console.log('⏰ Grace period expired, forcing location check to end commute');
+            const newLocation = await this.getCurrentLocation();
+            if (newLocation && this.currentUserId) {
+              await this.processLocationUpdate(newLocation, this.currentUserId);
+            }
+            this.commuteGracePeriodTimer = null;
+          }, COMMUTE_GRACE_PERIOD + 1000); // 5 minutes + 1 second buffer
         }
         
         const elapsed = Date.now() - this.commuteStopTime;
@@ -97,6 +121,13 @@ class LocationService {
           this.commuteStopTime = null;
           finalCategory = "Other";
           shouldUpdateDatabase = true;
+          
+          // Clear timer since grace period naturally expired
+          if (this.commuteGracePeriodTimer) {
+            clearTimeout(this.commuteGracePeriodTimer);
+            this.commuteGracePeriodTimer = null;
+          }
+          
           console.log(`Commute grace period expired. Backend will determine new context.`);
         }
       }
@@ -179,6 +210,8 @@ class LocationService {
         return;
       }
 
+      this.currentUserId = userId;
+
       // Get initial location
       const location = await this.getCurrentLocation();
       if (location && userId) {
@@ -209,6 +242,13 @@ class LocationService {
       if (isTaskDefined) {
         await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
       }
+      
+      // Clear any pending grace period timer
+      if (this.commuteGracePeriodTimer) {
+        clearTimeout(this.commuteGracePeriodTimer);
+        this.commuteGracePeriodTimer = null;
+      }
+      
       this.isTracking = false;
       console.log('Background location tracking stopped');
     } catch (error) {
