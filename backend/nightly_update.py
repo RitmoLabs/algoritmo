@@ -18,12 +18,12 @@ SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
 supabase: Client = create_client(SUPABASE_URL, os.getenv("SUPABASE_SERVICE_ROLE_KEY"))
 
 # --- Get user access token from refresh token ---
-def get_user_access_token(user_id: str, refresh_token: str) -> str:
-    """Get user's access token using their refresh token"""
+def get_user_access_token(user_id: str, refresh_token: str) -> tuple:
+    """Get user's access token using their refresh token. Returns (access_token, new_refresh_token)"""
     
     if not refresh_token or refresh_token.startswith('MANUAL_') or refresh_token == 'PENDING_REFRESH_TOKEN':
         print(f"Invalid refresh token for user {user_id[:8]}")
-        return None
+        return None, None
     
     # Create auth header
     auth_str = f"{SPOTIFY_CLIENT_ID}:{SPOTIFY_CLIENT_SECRET}"
@@ -45,24 +45,25 @@ def get_user_access_token(user_id: str, refresh_token: str) -> str:
         
         if response.status_code != 200:
             print(f"Token refresh failed for user {user_id[:8]}: {response.status_code}")
-            return None
+            return None, None
         
         token_data = response.json()
         access_token = token_data.get('access_token')
         
-        # If new refresh token provided, update database
+        # If new refresh token provided, update database AND return it
         new_refresh_token = token_data.get('refresh_token')
         if new_refresh_token:
             supabase.table('active_listeners').update({
                 'spotify_refresh_token': new_refresh_token
             }).eq('user_id', user_id).execute()
             print(f"Updated refresh token for user {user_id[:8]}")
+            return access_token, new_refresh_token
         
-        return access_token
+        return access_token, None
         
     except Exception as e:
         print(f"Error refreshing token for user {user_id[:8]}: {e}")
-        return None
+        return None, None
 
 # --- Get playlists to update with user refresh tokens ---
 def get_exported_playlists_to_update() -> List[Dict]:
@@ -145,12 +146,12 @@ def get_top_songs_for_context(supabase_client, user_id, context, limit=30):
     return songs[:limit]
 
 # --- Update both database AND Spotify playlist ---
-def update_playlist_ambient(playlist: Dict):
+def update_playlist_ambient(playlist: Dict, user_refresh_tokens: Dict):
     """Update playlist in database AND sync changes to Spotify"""
     playlist_id = playlist["playlist_id"]
     user_id = playlist["user_id"]
     spotify_playlist_id = playlist["spotify_playlist_id"]
-    refresh_token = playlist["refresh_token"]
+    refresh_token = user_refresh_tokens.get(user_id)
     
     print(f"\nUpdating playlist {playlist_id[:8]} for user {user_id[:8]}...")
     
@@ -158,11 +159,15 @@ def update_playlist_ambient(playlist: Dict):
         print(f"No refresh token for user {user_id[:8]}, skipping Spotify sync")
         return
     
-    # Get user's access token
-    access_token = get_user_access_token(user_id, refresh_token)
+    # Get user's access token (and potentially updated refresh token)
+    access_token, new_refresh_token = get_user_access_token(user_id, refresh_token)
     if not access_token:
         print(f"Could not get access token for user {user_id[:8]}")
         return
+    
+    # Update the refresh token for this user if it rotated
+    if new_refresh_token:
+        user_refresh_tokens[user_id] = new_refresh_token
     
     # 1) Get current playlist songs from database
     current_songs_res = (
@@ -286,7 +291,7 @@ def update_playlist_ambient(playlist: Dict):
         
         replace_response = requests.put(replace_url, headers=headers, json=replace_data)
         
-        if replace_response.status_code == 201:
+        if replace_response.status_code == 200 or replace_response.status_code == 201:
             print(f"Successfully updated Spotify playlist with {len(final_tracks)} tracks")
         else:
             print(f"Failed to update Spotify playlist: {replace_response.status_code} - {replace_response.text}")
@@ -313,11 +318,18 @@ if __name__ == "__main__":
         print("No exported playlists to update")
         exit(0)
     
+    # Track refresh tokens per user to handle rotation across multiple playlists
+    user_refresh_tokens = {}
+    for playlist in exported_playlists:
+        user_id = playlist['user_id']
+        if user_id not in user_refresh_tokens:
+            user_refresh_tokens[user_id] = playlist['refresh_token']
+    
     updated_count = 0
     
     for playlist in exported_playlists:
         try:
-            update_playlist_ambient(playlist)
+            update_playlist_ambient(playlist, user_refresh_tokens)
             updated_count += 1
             # Small delay to avoid rate limits
             time.sleep(2)
