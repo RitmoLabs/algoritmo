@@ -389,9 +389,6 @@ export default function HomeScreen() {
                       {playlist.location_category || 'Any'} • {playlist.time_of_day_category || 'Anytime'}
                     </Text>
                     
-                    <Text style={styles.playlistStats}>
-                      Score: {playlist.score?.toFixed(1)}
-                    </Text>
                   </View>
                 </View>
                 
