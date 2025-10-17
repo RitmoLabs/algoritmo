@@ -1,10 +1,11 @@
 // App.js - With two-stage permission flow
 
-import { LogBox } from 'react-native'
+import { LogBox, View, Image, ActivityIndicator } from 'react-native'
 LogBox.ignoreAllLogs()
 import 'react-native-url-polyfill/auto'
 import React, { useState, useEffect } from 'react'
 import { NavigationContainer } from '@react-navigation/native'
+import { LinearGradient } from 'expo-linear-gradient'
 import * as Localization from 'expo-localization'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { supabase } from './supabase'
@@ -75,6 +76,7 @@ export default function App() {
   const [user, setUser] = useState(null)
   const [showPermissionModal, setShowPermissionModal] = useState(false)
   const [permissionStep, setPermissionStep] = useState(1)
+  const [isCheckingSession, setIsCheckingSession] = useState(true)
 
   useEffect(() => {
     console.log("🚀 App mounted")
@@ -130,6 +132,7 @@ export default function App() {
         }
       })
       .catch(err => console.warn("⚠️ getSession() failed:", err.message))
+      .finally(() => setIsCheckingSession(false))
 
     return () => subscription.unsubscribe()
   }, [])
@@ -192,6 +195,19 @@ export default function App() {
     } catch (error) {
       console.error("❌ Error handling permissions:", error)
     }
+  }
+
+  if (isCheckingSession) {
+    return (
+      <LinearGradient colors={['#040306', '#131624']} style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <Image 
+          source={require('./assets/images/logo.png')} 
+          style={{ width: 150, height: 150, marginBottom: 20 }} 
+          resizeMode="contain"
+        />
+        <ActivityIndicator size="large" color="#1DB954" />
+      </LinearGradient>
+    )
   }
 
   return (
