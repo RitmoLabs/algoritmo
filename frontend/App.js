@@ -107,10 +107,12 @@ export default function App() {
         }
         
         setUser(u)
+        setIsCheckingSession(false)
       } else {
         console.log("❌ User logged out")
         LocationService.stopTracking()
         setUser(null)
+        setIsCheckingSession(false)
       }
     })
 
