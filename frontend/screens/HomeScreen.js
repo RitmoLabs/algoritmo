@@ -1,6 +1,6 @@
 // screens/HomeScreen.js - With playlist covers and smart polling
 import React, { useEffect, useState } from 'react'
-import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking, Image, AppState } from 'react-native'
+import { View, Text, ScrollView, StyleSheet, Pressable, Alert, Linking, Image, AppState, RefreshControl } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { supabase } from '../supabase'
@@ -14,44 +14,38 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true)
   const [creatingPlaylist, setCreatingPlaylist] = useState({})
   const [currentContext, setCurrentContext] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     fetchUserAndContext()
     
-    // Smart polling - only when app is active
     let pollInterval = null
+    
+    const startPolling = () => {
+      if (pollInterval) clearInterval(pollInterval)
+      pollInterval = setInterval(fetchUserAndContext, 60000) // Every minute
+    }
+    
+    const stopPolling = () => {
+      if (pollInterval) clearInterval(pollInterval)
+    }
     
     const handleAppStateChange = (nextAppState) => {
       if (nextAppState === 'active') {
-        // Recalculate greeting and context when app becomes active
         fetchUserAndContext()
-        
-        // Start polling when app becomes active
-        pollInterval = setInterval(() => {
-          fetchUserAndContext()
-        }, 60000) // Every minute
+        startPolling()
       } else {
-        // Stop polling when app goes to background
-        if (pollInterval) {
-          clearInterval(pollInterval)
-          pollInterval = null
-        }
+        stopPolling()
       }
     }
 
-    // Start polling immediately if app is active
-    if (AppState.currentState === 'active') {
-      pollInterval = setInterval(() => {
-        fetchUserAndContext()
-      }, 60000)
-    }
-
+    // Always start polling since we want continuous updates
+    startPolling()
+    
     const subscription = AppState.addEventListener('change', handleAppStateChange)
 
     return () => {
-      if (pollInterval) {
-        clearInterval(pollInterval)
-      }
+      stopPolling()
       subscription?.remove()
     }
   }, [])
@@ -76,7 +70,7 @@ export default function HomeScreen() {
       // Get user's latest context from user_locations
       const { data: locationData, error: locationError } = await supabase
         .from('user_locations')
-        .select('time_of_day_category, weather_category, location_category, timestamp')
+        .select('time_of_day_category, weather_category, location_category, day_of_week_category, timestamp')
         .eq('user_id', currentUser.id)
         .order('timestamp', { ascending: false })
         .limit(1)
@@ -100,6 +94,12 @@ export default function HomeScreen() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const onRefresh = async () => {
+    setRefreshing(true)
+    await fetchUserAndContext()
+    setRefreshing(false)
   }
 
   const getGreeting = (timeOfDay, userTimezone) => {
@@ -171,6 +171,9 @@ export default function HomeScreen() {
       }
       if (context.time_of_day_category) {
         query = query.eq('time_of_day_category', context.time_of_day_category)
+      }
+      if (context.day_of_week_category !== undefined) {
+        query = query.eq('day_of_week_category', context.day_of_week_category)
       }
   
       // Order by newest first and limit to 1 playlist
@@ -332,7 +335,17 @@ export default function HomeScreen() {
 
   return (
     <LinearGradient colors={['#040306', '#131624']} style={styles.container}>
-      <ScrollView style={styles.scrollView}>
+      <ScrollView 
+        style={styles.scrollView}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={['#1DB954']}
+            tintColor="#1DB954"
+          />
+        }
+      >
         <Text style={styles.greeting}>
           {greeting}, {displayName}
         </Text>
