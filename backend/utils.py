@@ -176,55 +176,143 @@ def fetch_playlist_for_context(supabase_client, user_id, context):
     )
     return query.data[0] if query.data else None
 
-def create_playlist_from_fallback(supabase_client, user_id, context):
-    """Create a new playlist from fallback songs"""
-    
-    # 1) Grab all fallback songs for this user
-    all_res = (
-        supabase_client
-        .from_("fallback_songs")
-        .select("*")
-        .eq("user_id", user_id)
-        .execute()
-    )
-    all_songs = all_res.data or []
-    print(f"🔍 Found {len(all_songs)} total fallback songs for user {user_id}")
-
-    if not all_songs:
-        print(f"❌ No fallback songs available for user {user_id}")
-        return None
-
-    # Deduplicate by song_id
-    seen = set()
-    unique_songs = []
-    for s in all_songs:
-        if s["song_id"] not in seen:
-            seen.add(s["song_id"])
-            unique_songs.append(s)
-    print(f"🔍 After deduplication: {len(unique_songs)} unique songs")
-
-    # 2) Filter for time_of_day OR day_of_week match
-    matched = [
-        s for s in unique_songs
-        if (
-            s["time_of_day_category"] == context["time_of_day_category"]
-            or s["day_of_week_category"] == context["day_of_week_category"]
-        )
+def get_top_songs_for_context(supabase_client, user_id, context, limit=30):
+    """Get top-weighted songs for this specific context (borrowed from nightly_update.py)"""
+    cols = [
+        "song_id", "song_name", "artist",
+        "m_weight", "t_weight", "w_weight", "r_weight", "f_weight", "s_weight", "u_weight",
+        "nice_weight", "gloomy_weight", "cold_weight",
+        "morning_weight", "afternoon_weight", "night_weight",
+        "home_weight", "gym_weight", "commute_weight", "work_weight", 
+        "school_weight", "cafe_weight", "library_weight", "other_weight"
     ]
-    print(f"🔍 Context matches: {len(matched)} songs")
+    
+    res = supabase_client.table("songs").select(", ".join(cols)).eq("user_id", user_id).execute()
+    songs = res.data or []
 
-    # 3) Take up to 30 songs
-    songs = matched[:30]
-
-    # 4) If no match, fall back to random
     if not songs:
-        print("⚠️ No context match—falling back to random selection.")
-        random.shuffle(unique_songs)
-        songs = unique_songs[:30]
+        print(f"🔍 No songs found in songs table for user {user_id}")
+        return []
+
+    # Weight mapping
+    location_map = {
+        "home": "home_weight", "gym": "gym_weight", "commute": "commute_weight",
+        "work": "work_weight", "school": "school_weight", "cafe": "cafe_weight",
+        "library": "library_weight", "other": "other_weight"
+    }
+    weather_map = {"nice": "nice_weight", "gloomy": "gloomy_weight", "cold": "cold_weight"}
+    time_map = {"morning": "morning_weight", "afternoon": "afternoon_weight", "night": "night_weight"}
+    day_map = {1: "m_weight", 2: "t_weight", 3: "w_weight", 4: "r_weight", 5: "f_weight", 6: "s_weight", 0: "u_weight"}
+
+    # Extract context
+    loc = context["location_category"].lower()
+    wthr = context["weather_category"].lower()
+    tod = context["time_of_day_category"].lower()
+    dow_idx = int(context["day_of_week_category"])
+
+    # Get relevant weight keys
+    weight_keys = [
+        location_map.get(loc),
+        weather_map.get(wthr),
+        time_map.get(tod),
+        day_map.get(dow_idx)
+    ]
+    weight_keys = [k for k in weight_keys if k]
+
+    # Calculate context scores
+    for song in songs:
+        weights = [song.get(key, 0) for key in weight_keys]
+        song["context_score"] = sum(weights)
+        song["context_match_count"] = sum(1 for w in weights if w > 0)
+
+    # Sort by context score (highest first)
+    songs.sort(key=lambda s: (s["context_score"], s["context_match_count"]), reverse=True)
+    
+    print(f"🔍 Found {len(songs)} context-weighted songs, returning top {min(limit, len(songs))}")
+    return songs[:limit]
+
+def create_playlist_from_fallback(supabase_client, user_id, context):
+    """Create a new playlist - uses context-weighted songs if user has enough listening history"""
+    
+    # NEW: Check if user has enough listening history to use smart recommendations
+    listening_count_res = supabase_client.table("spotify_listening_history").select("*", count="exact").eq("user_id", user_id).eq("played", True).execute()
+    listening_count = listening_count_res.count or 0
+    
+    print(f"🔍 User {user_id} has {listening_count} played songs in listening history")
+    
+    if listening_count >= 50:
+        print("🧠 Using context-weighted songs for experienced user")
+        songs = get_top_songs_for_context(supabase_client, user_id, context, limit=30)
+        source_label = "context_weighted"
+        
+        # Ensure minimum playlist length
+        if len(songs) < 15:
+            print(f"⚠️ Only {len(songs)} context-weighted songs found, supplementing with fallback songs")
+            # Get fallback songs to supplement
+            fallback_res = supabase_client.from_("fallback_songs").select("*").eq("user_id", user_id).execute()
+            fallback_songs = fallback_res.data or []
+            
+            # Convert fallback songs to same format as context songs
+            for fb_song in fallback_songs:
+                if len(songs) >= 30:
+                    break
+                # Avoid duplicates
+                if not any(s["song_id"] == fb_song["song_id"] for s in songs):
+                    songs.append({
+                        "song_id": fb_song["song_id"],
+                        "song_name": fb_song["song_name"],
+                        "artist": fb_song["artist"],
+                        "context_score": 0.0  # Fallback songs get 0 score
+                    })
+            
+            print(f"🔍 Supplemented to {len(songs)} total songs")
+    else:
+        print("🆕 Using fallback songs for new user")
+        # Original fallback logic
+        all_res = supabase_client.from_("fallback_songs").select("*").eq("user_id", user_id).execute()
+        all_songs = all_res.data or []
+        print(f"🔍 Found {len(all_songs)} total fallback songs for user {user_id}")
+
+        if not all_songs:
+            print(f"❌ No fallback songs available for user {user_id}")
+            return None
+
+        # Deduplicate by song_id
+        seen = set()
+        unique_songs = []
+        for s in all_songs:
+            if s["song_id"] not in seen:
+                seen.add(s["song_id"])
+                unique_songs.append(s)
+        print(f"🔍 After deduplication: {len(unique_songs)} unique songs")
+
+        # Filter for time_of_day OR day_of_week match
+        matched = [
+            s for s in unique_songs
+            if (
+                s["time_of_day_category"] == context["time_of_day_category"]
+                or s["day_of_week_category"] == context["day_of_week_category"]
+            )
+        ]
+        print(f"🔍 Context matches: {len(matched)} songs")
+
+        # Ensure minimum playlist length
+        if len(matched) >= 15:
+            songs = matched[:30]
+        else:
+            print(f"⚠️ Only {len(matched)} context matches, supplementing with random fallback songs")
+            random.shuffle(unique_songs)
+            songs = unique_songs[:30]
+        
+        source_label = "fallback"
     
     print(f"🔍 Final song selection: {len(songs)} songs")
 
-    # 5) Build context string for naming
+    if not songs:
+        print("❌ No songs available for playlist creation")
+        return None
+
+    # Build context string for naming
     context_string = (
         f"{context['weather_category']} "
         f"{context['day_of_week_category']} "
@@ -232,7 +320,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         f"{context['location_category']}"
     )
     
-    # 6) Generate playlist name via OpenAI
+    # Generate playlist name via OpenAI
     try:
         prompt = (
             f"Create a short, catchy playlist name for: {context_string}. "
@@ -253,7 +341,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         print(f"❌ OpenAI API failed: {e}")
         playlist_name = f"Playlist for {context['location_category']}"
 
-    # 7) Insert into personalized_playlists
+    # Insert into personalized_playlists
     playlist_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()
     
@@ -282,7 +370,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
         print(f"❌ Exception creating playlist: {e}")
         return None
 
-    # 8) Ensure each track exists in songs table (WITH user_id as composite key)
+    # Ensure each track exists in songs table (WITH user_id as composite key)
     to_upsert = []
     for s in songs:
         to_upsert.append({
@@ -316,7 +404,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
     except Exception as e:
         print(f"❌ Exception during songs upsert: {e}")
 
-    # 9) Insert the playlist_songs entries
+    # Insert the playlist_songs entries
     playlist_song_entries = []
     for idx, s in enumerate(songs):
         playlist_song_entries.append({
@@ -325,7 +413,7 @@ def create_playlist_from_fallback(supabase_client, user_id, context):
             "song_id": s["song_id"],
             "rank": idx + 1,
             "context_snapshot": context_string,
-            "source": "fallback"
+            "source": source_label  # Either "context_weighted" or "fallback"
         })
 
     print(f"🔍 About to insert {len(playlist_song_entries)} rows into playlist_songs")
