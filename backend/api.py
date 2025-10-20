@@ -31,7 +31,7 @@ def haversine(lat1, lon1, lat2, lon2):
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 def get_location_category_backend(lat, lng):
-    """Categorize location using Google Places API (backend)"""
+    """Categorize location using Google Places API (backend) - prioritizes music-relevant venues"""
     try:
         # DEBUG LINES
         api_key = os.getenv("GOOGLE_PLACES_API_KEY")
@@ -52,6 +52,40 @@ def get_location_category_backend(lat, lng):
             print(f"❌ Places API error: {data}")
             return "Other"
 
+        # First pass: Look for music-relevant venue types within 50m
+        for result in data.get('results', []):
+            types = result.get('types', [])
+            plat = result['geometry']['location']['lat']
+            plon = result['geometry']['location']['lng']
+            distance = haversine(lat, lng, plat, plon)
+            
+            print(f"   • {result.get('name')} | {types} | {distance:.3f}km")
+            
+            if distance <= 0.05:
+                # Priority order: Check for music-relevant categories first
+                if any(t in types for t in ["gym", "health_club"]):
+                    print(f"🏢 Found priority venue: Gym")
+                    return "Gym"
+                elif any(t in types for t in ["school", "university"]):
+                    print(f"🏢 Found priority venue: School")
+                    return "School"
+                elif any(t in types for t in ["library", "public_library"]):
+                    print(f"🏢 Found priority venue: Library")
+                    return "Library"
+                elif any(t in types for t in ["office", "workplace"]):
+                    print(f"🏢 Found priority venue: Work")
+                    return "Work"
+                elif any(t in types for t in ["cafe", "coffee", "coffee_shop"]):
+                    print(f"🏢 Found priority venue: Cafe")
+                    return "Cafe"
+                elif any(t in types for t in ["subway_station", "bus_station", "train_station"]):
+                    print(f"🏢 Found priority venue: Commute")
+                    return "Commute"
+                elif any(t in types for t in ["street_address", "premise", "residential"]):
+                    print(f"🏢 Found priority venue: Home")
+                    return "Home"
+
+        # Second pass: If no priority venues found, use closest-distance logic for everything else
         closest = float('inf')
         best_types = []
         
@@ -61,13 +95,11 @@ def get_location_category_backend(lat, lng):
             plon = result['geometry']['location']['lng']
             distance = haversine(lat, lng, plat, plon)
             
-            print(f"   • {result.get('name')} | {types} | {distance:.3f}km")
-            
             if distance <= 0.05 and distance < closest:
                 closest = distance
                 best_types = types
 
-        # Map types to categories (same logic as your Pythonista script)
+        # Map remaining types to categories
         category = "Other"
         
         if any(t in best_types for t in ["gym", "health_club"]):
