@@ -2,6 +2,7 @@ import 'dotenv/config';
 
 export default ({ config }) => ({
   ...config,
+  owner: 'wgoma',
   name: 'RITMO',
   slug: 'ritmo',
   version: '1.0.0',
