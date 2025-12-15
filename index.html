@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Supabase + Spotify OAuth Test</title>
+</head>
+<body style="display:flex;flex-direction:column;align-items:center;padding:2rem;">
+  <button id="login" style="font-size:1.2rem;padding:1rem 2rem;">
+    Login with Spotify
+  </button>
+  <pre id="output" style="margin-top:2rem;width:90%;max-width:600px;white-space:pre-wrap;"></pre>
+
+  <script type="module">
+    import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm'
+
+    // ← PUT YOUR VALUES HERE
+    const SUPABASE_URL      = 'https://fxhpmggypwcabcodlywk.supabase.co'
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4aHBtZ2d5cHdjYWJjb2RseXdrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Mzk3NTk1OTQsImV4cCI6MjA1NTMzNTU5NH0.FFoESaRkE5uRIwfalErbN742YcNJO4qBC3tftIYoj6M'
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+
+    const output = document.getElementById('output')
+    function log(label, obj = '') {
+      output.textContent += `${label} ${typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2)}\n`
+    }
+
+    document.getElementById('login').onclick = async () => {
+      log('⏳ Requesting auth URL…')
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'spotify',
+        options: {
+          redirectTo: window.location.origin,   // http://localhost:3000
+          scopes: [
+            'user-read-email',
+            'user-read-private',
+            'playlist-read-private',
+            'playlist-modify-public',
+            'playlist-modify-private'
+          ]
+        }
+      })
+      if (error) return log('❌ signInWithOAuth error:', error)
+      console.log('🔗 AUTH URL:', data.url)
+      log('🔗 Opening Spotify consent…')
+      window.location.href = data.url
+    }
+
+    window.addEventListener('load', async () => {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('error')) {
+        return log('⚠️ OAuth error:', {
+          error:       params.get('error'),
+          error_code:  params.get('error_code'),
+          description: params.get('error_description')
+        })
+      }
+      const code = params.get('code')
+      if (!code) return
+
+      log('⏳ Exchanging code for session…')
+      const { data: sessionData, error: exchangeError } =
+        await supabase.auth.exchangeCodeForSession(code)
+
+      if (exchangeError) {
+        log('❌ exchangeCodeForSession failed:', exchangeError)
+        return
+      }
+      log('✅ session:', sessionData.session)
+    })
+  </script>
+</body>
+</html>
