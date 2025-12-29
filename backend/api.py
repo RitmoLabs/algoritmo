@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 from supabase import create_client
 from main import generate_playlist_for_user_context
 import base64
-import pytz
 
 load_dotenv()
 
@@ -221,29 +220,9 @@ def handle_location_update():
         print(f"🏢 Final category: {location_category}")
         print(f"🌤️ Weather: {weather_data}")
 
-        # 3. Backend computes ALL time context - ignore mobile time data
-        # Get user's timezone from database
-        user_result = supabase.table("users").select("timezone").eq("id", user_id).single().execute()
-        user_timezone = user_result.data.get("timezone", "UTC") if user_result.data else "UTC"
-        
-        # Convert current UTC time to user's local time
-        now_utc = datetime.now(timezone.utc)
-        user_tz = pytz.timezone(user_timezone)
-        now_local = now_utc.astimezone(user_tz)
-        
-        # Backend determines time categorization (NEVER use mobile data)
-        time_of_day = now_local.hour
-        if 5 <= time_of_day < 12:
-            time_of_day_category = "morning"
-        elif 12 <= time_of_day < 17:
-            time_of_day_category = "afternoon" 
-        elif 17 <= time_of_day < 22:
-            time_of_day_category = "evening"
-        else:
-            time_of_day_category = "night"
-        
-        # Backend determines day categorization  
-        day_of_week_category = now_local.weekday()
+        # 3. Get time context from mobile
+        mobile_time_category = location_data.get('time_of_day_category', 'afternoon')
+        mobile_day_category = location_data.get('day_of_week_category', 4)
 
         # 4. Build the complete context object with weather inheritance for commutes
         if location_category == "Commute":
@@ -260,8 +239,8 @@ def handle_location_update():
             context = {
                 "location_category": location_category,
                 "weather_category": inherited_weather,
-                "time_of_day_category": time_of_day_category,
-                "day_of_week_category": day_of_week_category
+                "time_of_day_category": mobile_time_category,
+                "day_of_week_category": mobile_day_category
             }
             print(f"🚗 Commute detected - inheriting weather: {inherited_weather}")
         else:
@@ -269,8 +248,8 @@ def handle_location_update():
             context = {
                 "location_category": location_category,
                 "weather_category": "gloomy" if any(w in weather_data.get('weather', '').lower() for w in ['rain', 'drizzle', 'storm', 'fog', 'mist', 'overcast']) else "nice",
-                "time_of_day_category": time_of_day_category,
-                "day_of_week_category": day_of_week_category
+                "time_of_day_category": mobile_time_category,
+                "day_of_week_category": mobile_day_category
             }
 
         # 5. UPDATE the database row with the complete, categorized data
@@ -282,8 +261,8 @@ def handle_location_update():
             'weather_category': context['weather_category'],
             'time_of_day_category': context['time_of_day_category'],
             'day_of_week_category': context['day_of_week_category'],
-            'time_of_day': now_local.hour,
-            'day_of_week': now_local.strftime('%A')
+            'time_of_day': location_data.get('time_of_day', 12),
+            'day_of_week': location_data.get('day_of_week', 'Thursday')
         }).eq('user_id', user_id).eq('timestamp', location_data['timestamp']).execute()
 
         print("✅ Enriched location record with all categories")
