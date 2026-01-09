@@ -1,13 +1,23 @@
 // screens/AuthScreen.js - FIXED with correct token storage
-import React, { useState, useEffect } from 'react'
-import { SafeAreaView, View, Image, Text, Pressable, Alert, StyleSheet } from 'react-native'
-import { LinearGradient } from 'expo-linear-gradient'
-import * as WebBrowser from 'expo-web-browser'
-import * as AuthSession from 'expo-auth-session'
+import * as AuthSession from "expo-auth-session";
+import { useAuthRequest } from "expo-auth-session";
+import Constants from "expo-constants";
+import { LinearGradient } from "expo-linear-gradient";
+import * as WebBrowser from "expo-web-browser";
+import { useEffect, useState } from "react";
+import {
+  Alert,
+  Image,
+  Pressable,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { supabase } from '../supabase'
 import { onboardNewUser } from '../utils/onboardNewUser'
-import Constants from 'expo-constants'
-import { useAuthRequest } from 'expo-auth-session'
+import { hasInternet } from '../utils/NetworkHelper'
+import { showToast } from '../components/ToastConfig'
 
 const extras = 
   Constants.expoConfig?.extra ||
@@ -35,8 +45,8 @@ export default function AuthScreen({ onSignIn }) {
     useProxy: false
   })
   
-  console.log('🔗 redirectUri =', redirectUri)
-  console.log('🎵 clientId =', clientId)
+  // console.log('🔗 redirectUri =', redirectUri)
+  // console.log('🎵 clientId =', clientId)
   
   // CRITICAL: Use show_dialog and access_type to force refresh token
   const [request, response, promptAsync] = useAuthRequest(
@@ -68,13 +78,13 @@ export default function AuthScreen({ onSignIn }) {
   useEffect(() => {
     const handleAuthResponse = async () => {
       if (response?.type === 'success' && response.params?.code) {
-        console.log("✅ Got auth code:", response.params.code)
+        // console.log("✅ Got auth code:", response.params.code)
         setLoading(true)
         
         try {
           // Step 1: Exchange code for Spotify tokens using PKCE
-          console.log("🔄 Exchanging code for tokens...")
-          console.log("📝 Code verifier:", request.codeVerifier ? 'Present' : 'Missing')
+          // console.log("🔄 Exchanging code for tokens...")
+          // console.log("📝 Code verifier:", request.codeVerifier ? 'Present' : 'Missing')
           
           const tokenRequestBody = new URLSearchParams({
             grant_type: 'authorization_code',
@@ -93,7 +103,7 @@ export default function AuthScreen({ onSignIn }) {
           })
           
           const tokenText = await tokenResponse.text()
-          console.log("📥 Token response status:", tokenResponse.status)
+          // console.log("📥 Token response status:", tokenResponse.status)
           
           let tokens
           try {
@@ -103,14 +113,14 @@ export default function AuthScreen({ onSignIn }) {
             throw new Error('Invalid token response from Spotify')
           }
           
-          console.log("🔑 Spotify tokens received:", {
-            access_token: tokens.access_token ? `Present (${tokens.access_token.substring(0, 10)}...)` : 'Missing',
-            refresh_token: tokens.refresh_token ? `Present (${tokens.refresh_token.substring(0, 10)}...)` : 'Missing',
-            expires_in: tokens.expires_in,
-            scope: tokens.scope
-          })
+          // console.log("🔑 Spotify tokens received:", {
+          //   access_token: tokens.access_token ? `Present (${tokens.access_token.substring(0, 10)}...)` : 'Missing',
+          //   refresh_token: tokens.refresh_token ? `Present (${tokens.refresh_token.substring(0, 10)}...)` : 'Missing',
+          //   expires_in: tokens.expires_in,
+          //   scope: tokens.scope
+          // })
 
-          console.log("💾 Storing original refresh token without testing to prevent rotation...")
+          // console.log("💾 Storing original refresh token without testing to prevent rotation...")
        
           if (!tokens.access_token) {
             throw new Error('No access token received from Spotify')
@@ -128,28 +138,55 @@ export default function AuthScreen({ onSignIn }) {
             )
           }
           
-          // Step 2: Get Spotify user profile
+          // Step 2: Get Spotify user profile with enhanced error handling
           const profileResponse = await fetch('https://api.spotify.com/v1/me', {
             headers: {
               'Authorization': `Bearer ${tokens.access_token}`
             }
           })
           
-          const profile = await profileResponse.json()
-          console.log("👤 Spotify profile:", {
-            id: profile.id,
-            email: profile.email,
-            display_name: profile.display_name
-          })
+          const profileText = await profileResponse.text()
+          let profile
+          try {
+            profile = JSON.parse(profileText)
+          } catch {
+            profile = null
+          }
+
+          if (!profileResponse.ok) {
+            if (profileResponse.status === 403) {
+              Alert.alert(
+                "Spotify Developer Access",
+                "Spotify returned a 403 error. Please ensure your Spotify account is added as a tester in developer.spotify.com under 'Users and Access'."
+              )
+            } else if (profileResponse.status === 401) {
+              Alert.alert(
+                "Invalid Token",
+                "Spotify rejected the access token. Please reconnect your Spotify account."
+              )
+            } else {
+              Alert.alert(
+                "Spotify Error",
+                `Spotify returned an unexpected error (${profileResponse.status}).`
+              )
+            }
+            return
+          }
+          
+          // console.log("👤 Spotify profile:", {
+          //   id: profile.id,
+          //   email: profile.email,
+          //   display_name: profile.display_name
+          // })
           
           const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-          console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
+          // console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
           
           // Step 3: Try to sign in first (most users are returning)
           let user = null
           let session = null
           
-          console.log("👤 Attempting sign in for returning user...")
+          // console.log("👤 Attempting sign in for returning user...")
           const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
             email: profile.email,
             password: `spotify_${profile.id}_${profile.email}`,
@@ -157,7 +194,7 @@ export default function AuthScreen({ onSignIn }) {
           
           if (signInData?.user) {
             // Existing user - update tokens and profile data
-            console.log("✅ Sign in successful for existing user")
+            // console.log("✅ Sign in successful for existing user")
             user = signInData.user
             session = signInData.session
             
@@ -173,7 +210,7 @@ export default function AuthScreen({ onSignIn }) {
             }
           } else {
             // Try alternate password
-            console.log("⚠️ Primary sign in failed, trying alternate password...")
+            // console.log("⚠️ Primary sign in failed, trying alternate password...")
             const { data: altSignInData, error: altSignInError } = await supabase.auth.signInWithPassword({
               email: profile.email,
               password: `spotify_${profile.id}_temp`,
@@ -195,7 +232,7 @@ export default function AuthScreen({ onSignIn }) {
               }
             } else {
               // New user - create account
-              console.log("👤 Creating new user...")
+              // console.log("👤 Creating new user...")
               const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
                 email: profile.email,
                 password: `spotify_${profile.id}_${profile.email}`,
@@ -228,7 +265,7 @@ export default function AuthScreen({ onSignIn }) {
             // Step 4: CRITICAL - Store the refresh token in active_listeners
             const refreshTokenToStore = tokens.refresh_token || `MANUAL_${profile.id}_${Date.now()}`
             
-            console.log("💾 Storing refresh token in active_listeners...")
+            // console.log("💾 Storing refresh token in active_listeners...")
             const { error: listenerError } = await supabase
               .from('active_listeners')
               .upsert({
@@ -248,7 +285,7 @@ export default function AuthScreen({ onSignIn }) {
                 [{ text: 'OK' }]
               )
             } else {
-              console.log("✅ Refresh token stored successfully in active_listeners.")
+              // console.log("✅ Refresh token stored successfully in active_listeners.")
             }
             
             // Step 5: Onboard user (to set timezone etc.) and sign in
@@ -264,7 +301,7 @@ export default function AuthScreen({ onSignIn }) {
             
             try {
               await onboardNewUser(userWithOnboardingData)
-              console.log("✅ User onboarded successfully")
+              // console.log("✅ User onboarded successfully")
             } catch (onboardError) {
               console.error("⚠️ Onboarding error (non-fatal):", onboardError)
             }
@@ -290,21 +327,27 @@ export default function AuthScreen({ onSignIn }) {
   }, [response])
   
   const onSpotifyPress = async () => {
+    const isConnected = await hasInternet()
+    if (!isConnected) {
+      showToast("info", "Info", "No Internet Connection")
+      return
+    }
+
     if (!request) {
       Alert.alert('Auth not ready', 'Please wait a moment and try again')
       return
     }
     setLoading(true)
-    console.log("🚀 Starting OAuth flow...")
-    console.log("📋 Request details:", {
-      clientId: request.clientId,
-      redirectUri: request.redirectUri,
-      scopes: request.scopes,
-      codeChallenge: request.codeChallenge ? 'Present' : 'Missing',
-    })
+    // console.log("🚀 Starting OAuth flow...")
+    // console.log("📋 Request details:", {
+    //   clientId: request.clientId,
+    //   redirectUri: request.redirectUri,
+    //   scopes: request.scopes,
+    //   codeChallenge: request.codeChallenge ? 'Present' : 'Missing',
+    // })
     
     const result = await promptAsync()
-    console.log("🎯 OAuth prompt result:", result)
+    // console.log("🎯 OAuth prompt result:", result)
     setLoading(false)
   }
   
@@ -313,7 +356,7 @@ export default function AuthScreen({ onSignIn }) {
       <SafeAreaView style={{ height: 80 }} />
       <View style={styles.content}>
         <Image
-          source={require('../assets/images/logo.png')}
+          source={require('../assets/images/splash.png')}
           style={styles.logo}
           resizeMode="contain"
         />

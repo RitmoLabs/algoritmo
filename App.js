@@ -14,7 +14,7 @@ import NotificationService from './services/NotificationService'
 import PermissionEducationModal from './components/PermissionEducationModal'
 
 import AuthScreen from './screens/AuthScreen'
-import BottomTabs from './navigation/BottomTabs'
+import MainStack from './navigation/MainStack'
 
 const ensureTimezoneIsSaved = async (userId, timezone) => {
   console.log(`🕐 Ensuring timezone ${timezone} is saved for user ${userId}`)
@@ -215,7 +215,7 @@ export default function App() {
   return (
     <>
       <NavigationContainer>
-        {user ? <BottomTabs /> : <AuthScreen onSignIn={setUser} />}
+        {user ? <MainStack /> : <AuthScreen onSignIn={setUser} />}
       </NavigationContainer>
       
       <PermissionEducationModal

@@ -1,5 +1,5 @@
 // screens/PlaylistsScreen.js - Complete playlist management with search
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { 
   View, 
   Text, 
@@ -13,8 +13,12 @@ import {
 } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
+import { useFocusEffect } from '@react-navigation/native'
 import { supabase } from '../supabase'
 import SpotifyService from '../services/SpotifyService'
+import PlaylistInteractionService from '../services/PlaylistInteractionService'
+import { hasInternet } from '../utils/NetworkHelper'
+import { showToast } from '../components/ToastConfig'
 
 export default function PlaylistsScreen() {
   const [user, setUser] = useState(null)
@@ -26,15 +30,23 @@ export default function PlaylistsScreen() {
   const [creatingPlaylist, setCreatingPlaylist] = useState({})
   const [selectedFilter, setSelectedFilter] = useState('all') // all, spotify, unsynced
 
-  useEffect(() => {
-    fetchUserAndPlaylists()
-  }, [])
+  useFocusEffect(
+    useCallback(() => {
+      fetchUserAndPlaylists()
+    }, [])
+  )
 
   useEffect(() => {
     filterPlaylists()
   }, [searchQuery, playlists, selectedFilter])
 
   const fetchUserAndPlaylists = async () => {
+    const isConnected = await hasInternet()
+    if (!isConnected) {
+      showToast("info", "Info", "No Internet Connection")
+      return
+    }
+
     try {
       // Get current user
       const { data: { user: currentUser } } = await supabase.auth.getUser()
@@ -53,7 +65,29 @@ export default function PlaylistsScreen() {
         console.error('Failed to fetch playlists:', error)
         Alert.alert('Error', 'Failed to load playlists')
       } else {
-        setPlaylists(data || [])
+        if (data?.length) {
+          // Deduplicate by context_snapshot
+          const uniquePlaylistsMap = {}
+          data.forEach((playlist) => {
+            const key = playlist.context_snapshot
+            if (!uniquePlaylistsMap[key]) {
+              uniquePlaylistsMap[key] = playlist
+            } else {
+              // Keep the latest playlist if duplicates exist
+              if (
+                new Date(playlist.created_at) >
+                new Date(uniquePlaylistsMap[key].created_at)
+              ) {
+                uniquePlaylistsMap[key] = playlist
+              }
+            }
+          })
+
+          const uniquePlaylists = Object.values(uniquePlaylistsMap)
+          setPlaylists(uniquePlaylists)
+        } else {
+          setPlaylists([])
+        }
       }
     } catch (error) {
       console.error('Error fetching playlists:', error)
@@ -89,6 +123,25 @@ export default function PlaylistsScreen() {
 
   const handleListenOnSpotify = async (playlist) => {
     try {
+      // Enhanced Spotify reconnection check
+      const needsReconnect = await SpotifyService.needsReauthentication(user.id)
+      if (needsReconnect) {
+        Alert.alert(
+          "Spotify Connection Required",
+          "Your Spotify connection has expired. Please reconnect to create playlists on Spotify.",
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Reconnect",
+              onPress: async () => {
+                await supabase.auth.signOut()
+              },
+            },
+          ]
+        )
+        return
+      }
+
       setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: true }))
 
       // Check if playlist is already on Spotify
@@ -101,19 +154,19 @@ export default function PlaylistsScreen() {
       const result = await SpotifyService.createPlaylistFromRitmo(user.id, playlist.playlist_id)
 
       if (result.success) {
-        Alert.alert(
-          'Playlist Created!',
-          result.message,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { 
-              text: 'Open Spotify', 
-              onPress: () => Linking.openURL(result.spotify_url)
-            }
-          ]
-        )
+        // Track the successful Spotify creation - this is a strong positive signal
+        await PlaylistInteractionService.boostPlaylistSongWeights(user.id, playlist.playlist_id)
+        
+        // Enhanced success message with emoji
+        Alert.alert("🎉 Playlist Created!", result.message, [
+          { text: "Later", style: "cancel" },
+          {
+            text: "Open Spotify",
+            onPress: () => Linking.openURL(result.spotify_url),
+          },
+        ])
 
-        // Update local state
+        // Update local state to reflect the playlist is now on Spotify
         setPlaylists(prev => prev.map(p => 
           p.playlist_id === playlist.playlist_id 
             ? { 
@@ -135,11 +188,45 @@ export default function PlaylistsScreen() {
 
     } catch (error) {
       console.error('Error creating Spotify playlist:', error)
-      Alert.alert(
-        'Connection Error',
-        'Failed to connect to Spotify. Please make sure you\'re connected to the internet and try again.',
-        [{ text: 'OK' }]
-      )
+      
+      // Enhanced error message categorization
+      let errorMessage = "Failed to create playlist on Spotify. "
+      let showReconnectOption = false
+
+      if (
+        error.message?.includes("reconnect your Spotify account") ||
+        error.message?.includes("Spotify connection has expired") ||
+        error.message?.includes("No Spotify refresh token") ||
+        error.message?.includes("Refresh token revoked") ||
+        error.message?.includes("invalid_grant") ||
+        error.message?.includes("Please reconnect your Spotify account")
+      ) {
+        errorMessage = "Your Spotify connection has expired. Please reconnect your account to create playlists."
+        showReconnectOption = true
+      } else if (error.message?.includes("client credentials")) {
+        errorMessage += "Server configuration error. Please contact support."
+      } else if (error.message?.includes("Playlist not found")) {
+        errorMessage = "Playlist not found. Please try again."
+      } else if (
+        error.message?.includes("No songs found") ||
+        error.message?.includes("No valid Spotify tracks")
+      ) {
+        errorMessage = error.message
+      }
+
+      if (showReconnectOption) {
+        Alert.alert("Spotify Connection Required", errorMessage, [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Reconnect",
+            onPress: async () => {
+              await supabase.auth.signOut()
+            },
+          },
+        ])
+      } else {
+        Alert.alert("Something went wrong", errorMessage, [{ text: "OK" }])
+      }
     } finally {
       setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: false }))
     }

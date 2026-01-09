@@ -1,6 +1,6 @@
 // screens/HomeScreen.js - With playlist covers and smart polling
 import React, { useEffect, useState } from 'react'
-import { View, Text, FlatList, StyleSheet, Pressable, Alert, Linking, Image, AppState, RefreshControl } from 'react-native'
+import { View, Text, FlatList, StyleSheet, Pressable, Alert, Linking, AppState, RefreshControl } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import Ionicons from '@expo/vector-icons/Ionicons'
@@ -8,7 +8,7 @@ import { useIsFocused } from '@react-navigation/native'
 import { supabase } from '../supabase'
 import SpotifyService from '../services/SpotifyService'
 import PlaylistInteractionService from '../services/PlaylistInteractionService'
-import { hasInternet } from '../utils/NetworkHelper'
+import PlaylistCardHome from '../components/PlaylistCardHome'
 import { getGreeting } from '../utils/UIHelpers'
 import { showToast } from '../components/ToastConfig'
 
@@ -68,11 +68,13 @@ export default function HomeScreen({ navigation }) {
 
   const fetchUserAndContext = async () => {
     // Check internet connection first
-    const isConnected = await hasInternet()
+    const isConnected = true
     if (!isConnected) {
       showToast("info", "Info", "No Internet Connection")
       return
     }
+
+    if (playlists.length === 0) setLoading(true)
 
     try {
       // Get current user
@@ -81,46 +83,50 @@ export default function HomeScreen({ navigation }) {
 
       setUser(currentUser)
 
-      // Get user's timezone from users table
-      const { data: userData, error: userError } = await supabase
-        .from('users')
-        .select('timezone')
-        .eq('id', currentUser.id)
-        .single()
+      // Load cached playlists immediately (NO HANG)
+      await fetchPersonalizedPlaylists(currentUser.id, null)
+      setLoading(false)
 
-      const userTimezone = userData?.timezone || 'UTC'
+      // Get context in background (NO await)
+      Promise.all([
+        supabase
+          .from('users')
+          .select('timezone')
+          .eq('id', currentUser.id)
+          .single(),
+        supabase
+          .from('user_locations')
+          .select('time_of_day_category, weather_category, location_category, day_of_week_category, timestamp')
+          .eq('user_id', currentUser.id)
+          .order('timestamp', { ascending: false })
+          .limit(1)
+      ]).then(([{ data: userData }, { data: locationData }]) => {
+        const context = locationData?.[0]
+        if (!context) return
 
-      // Get user's latest context from user_locations
-      const { data: locationData, error: locationError } = await supabase
-        .from('user_locations')
-        .select('time_of_day_category, weather_category, location_category, day_of_week_category, timestamp')
-        .eq('user_id', currentUser.id)
-        .order('timestamp', { ascending: false })
-        .limit(1)
+        setCurrentContext(context)
 
-      if (locationError) {
-        console.warn('Failed to fetch location context:', locationError.message)
-      }
+        const userTimezone = userData?.timezone || 'UTC'
+        const timeOfDay = context.time_of_day_category
+        const displayName = currentUser?.user_metadata?.full_name || 
+                           currentUser?.email?.split('@')[0] || 
+                           'there'
+        setGreeting(`${getGreeting(timeOfDay, userTimezone)}, ${displayName}`)
 
-      const context = locationData?.[0]
-      setCurrentContext(context)
-
-      // Set greeting based on time of day IN USER'S TIMEZONE
-      const timeOfDay = context?.time_of_day_category
-      setGreeting(getGreeting(timeOfDay, userTimezone))
-
-      // Fetch personalized playlists with restrictive filtering
-      await fetchPersonalizedPlaylists(currentUser.id, context)
+        // Update playlists with fresh context
+        fetchPersonalizedPlaylists(currentUser.id, context)
+      }).catch(error => {
+        console.error('Background context update failed:', error)
+      })
 
     } catch (error) {
       console.error('Error fetching user context:', error)
-    } finally {
       setLoading(false)
     }
   }
 
   const onRefresh = async () => {
-    const isConnected = await hasInternet()
+    const isConnected = true
     if (!isConnected) {
       showToast("info", "Info", "No Internet Connection")
       return
@@ -193,10 +199,7 @@ export default function HomeScreen({ navigation }) {
         console.log('Context-filtered playlists found:', data?.length || 0)
         
         if (!data || data.length === 0) {
-          console.warn('NO PLAYLISTS FOUND for current context - triggering creation')
-          
-          // Trigger playlist creation by calling your backend
-          await triggerPlaylistCreation(userId)
+          console.warn('NO PLAYLISTS FOUND for current context')
           
           // For now, show recent playlists as fallback
           const recentPlaylists = allPlaylists?.slice(0, 1) || []
@@ -242,36 +245,27 @@ export default function HomeScreen({ navigation }) {
     }))
   }
 
-  const triggerPlaylistCreation = async (userId) => {
-    try {
-      console.log('Manually triggering playlist creation for missing context...')
-      const response = await fetch('https://ritmo-api.onrender.com/api/location-update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId })
-      })
-      
-      if (!response.ok) {
-        const errorData = await response.json()
-        console.error('Manual trigger failed:', errorData)
-        return
-      }
-      
-      const result = await response.json()
-      console.log('Manual trigger response:', result)
-      
-      // Wait a moment then refresh
-      setTimeout(() => {
-        fetchUserAndContext()
-      }, 2000)
-      
-    } catch (error) {
-      console.error('Failed to trigger playlist creation:', error)
-    }
-  }
-
   const handleListenOnSpotify = async (playlist) => {
     try {
+      // Enhanced Spotify reconnection check
+      const needsReconnect = await SpotifyService.needsReauthentication(user.id);
+      if (needsReconnect) {
+        Alert.alert(
+          "Spotify Connection Required",
+          "Your Spotify connection has expired. Please reconnect to create playlists on Spotify.",
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Reconnect",
+              onPress: async () => {
+                await supabase.auth.signOut();
+              },
+            },
+          ]
+        );
+        return;
+      }
+
       setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: true }))
 
       // Check if playlist is already on Spotify
@@ -287,17 +281,14 @@ export default function HomeScreen({ navigation }) {
         // Track the successful Spotify creation - this is a strong positive signal
         await PlaylistInteractionService.boostPlaylistSongWeights(user.id, playlist.playlist_id)
         
-        Alert.alert(
-          'Playlist Created!',
-          result.message,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { 
-              text: 'Open Spotify', 
-              onPress: () => Linking.openURL(result.spotify_url)
-            }
-          ]
-        )
+        // Enhanced success message with emoji
+        Alert.alert("🎉 Playlist Created!", result.message, [
+          { text: "Later", style: "cancel" },
+          {
+            text: "Open Spotify",
+            onPress: () => Linking.openURL(result.spotify_url),
+          },
+        ]);
 
         // Update local state to reflect the playlist is now on Spotify
         setPlaylists(prev => prev.map(p => 
@@ -321,11 +312,45 @@ export default function HomeScreen({ navigation }) {
 
     } catch (error) {
       console.error('Error creating Spotify playlist:', error)
-      Alert.alert(
-        'Connection Error',
-        'Failed to connect to Spotify. Please make sure you are connected to the internet and try again.',
-        [{ text: 'OK' }]
-      )
+      
+      // Enhanced error message categorization
+      let errorMessage = "Failed to create playlist on Spotify. ";
+      let showReconnectOption = false;
+
+      if (
+        error.message?.includes("reconnect your Spotify account") ||
+        error.message?.includes("Spotify connection has expired") ||
+        error.message?.includes("No Spotify refresh token") ||
+        error.message?.includes("Refresh token revoked") ||
+        error.message?.includes("invalid_grant") ||
+        error.message?.includes("Please reconnect your Spotify account")
+      ) {
+        errorMessage = "Your Spotify connection has expired. Please reconnect your account to create playlists.";
+        showReconnectOption = true;
+      } else if (error.message?.includes("client credentials")) {
+        errorMessage += "Server configuration error. Please contact support.";
+      } else if (error.message?.includes("Playlist not found")) {
+        errorMessage = "Playlist not found. Please try again.";
+      } else if (
+        error.message?.includes("No songs found") ||
+        error.message?.includes("No valid Spotify tracks")
+      ) {
+        errorMessage = error.message;
+      }
+
+      if (showReconnectOption) {
+        Alert.alert("Spotify Connection Required", errorMessage, [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Reconnect",
+            onPress: async () => {
+              await supabase.auth.signOut();
+            },
+          },
+        ]);
+      } else {
+        Alert.alert("Something went wrong", errorMessage, [{ text: "OK" }]);
+      }
     } finally {
       setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: false }))
     }
@@ -335,69 +360,12 @@ export default function HomeScreen({ navigation }) {
     navigation.navigate("Settings")
   }
 
-  const displayName = user?.user_metadata?.full_name || 
-                     user?.email?.split('@')[0] || 
-                     'there'
-
   const renderPlaylistItem = ({ item: playlist }) => (
-    <View style={styles.playlistCard}>
-      <View style={styles.playlistContent}>
-        {playlist.cover_image ? (
-          <Image 
-            source={{ uri: playlist.cover_image }} 
-            style={styles.playlistCover}
-            defaultSource={require('../assets/images/logo.png')}
-          />
-        ) : (
-          <View style={styles.playlistCoverPlaceholder}>
-            <MaterialCommunityIcons 
-              name="music-note" 
-              size={40} 
-              color="rgba(255, 255, 255, 0.3)" 
-            />
-          </View>
-        )}
-        
-        <View style={styles.playlistInfo}>
-          <View style={styles.playlistHeader}>
-            <Text style={styles.playlistName}>{playlist.playlist_name}</Text>
-            <MaterialCommunityIcons 
-              name={playlist.created_on_spotify ? "spotify" : "playlist-music"} 
-              size={20} 
-              color={playlist.created_on_spotify ? "#1DB954" : "rgba(255, 255, 255, 0.7)"} 
-            />
-          </View>
-          
-          <Text style={styles.playlistContext}>
-            {playlist.location_category || 'Any'} • {playlist.time_of_day_category || 'Anytime'}
-          </Text>
-        </View>
-      </View>
-      
-      <Pressable 
-        style={[
-          styles.spotifyButton,
-          playlist.created_on_spotify && styles.spotifyButtonActive
-        ]}
-        onPress={() => handleListenOnSpotify(playlist)}
-        disabled={creatingPlaylist[playlist.playlist_id]}
-      >
-        {creatingPlaylist[playlist.playlist_id] ? (
-          <Text style={styles.spotifyButtonText}>Creating...</Text>
-        ) : (
-          <>
-            <MaterialCommunityIcons 
-              name="spotify" 
-              size={16} 
-              color="white" 
-            />
-            <Text style={styles.spotifyButtonText}>
-              {playlist.created_on_spotify ? 'Open on Spotify' : 'Listen on Spotify'}
-            </Text>
-          </>
-        )}
-      </Pressable>
-    </View>
+    <PlaylistCardHome
+      playlist={playlist}
+      creatingPlaylist={creatingPlaylist}
+      handleListenOnSpotify={handleListenOnSpotify}
+    />
   )
 
   return (
@@ -405,7 +373,7 @@ export default function HomeScreen({ navigation }) {
       <View style={styles.scrollView}>
         <View style={styles.header}>
           <Text numberOfLines={2} style={styles.greeting}>
-            {greeting}, {displayName}
+            {greeting}
           </Text>
           <Pressable onPress={handleNavigateToSettings}>
             <Ionicons name="settings" size={25} color="#fff" />
@@ -560,72 +528,6 @@ const styles = StyleSheet.create({
   refreshButtonText: {
     color: 'white',
     fontSize: 14,
-    fontWeight: '600',
-  },
-  playlistCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    marginHorizontal: 10,
-    marginBottom: 15,
-    padding: 15,
-    borderRadius: 12,
-  },
-  playlistContent: {
-    flexDirection: 'row',
-    marginBottom: 15,
-  },
-  playlistCover: {
-    width: 80,
-    height: 80,
-    borderRadius: 8,
-    marginRight: 15,
-  },
-  playlistCoverPlaceholder: {
-    width: 80,
-    height: 80,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 15,
-  },
-  playlistInfo: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  playlistHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  playlistName: {
-    color: 'white',
-    fontSize: 18,
-    fontWeight: '600',
-    flex: 1,
-    marginRight: 10,
-  },
-  playlistContext: {
-    color: 'rgba(255, 255, 255, 0.7)',
-    fontSize: 14,
-    marginBottom: 4,
-  },
-  spotifyButton: {
-    backgroundColor: 'rgba(29, 185, 84, 0.8)',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 25,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  spotifyButtonActive: {
-    backgroundColor: '#1DB954',
-  },
-  spotifyButtonText: {
-    color: 'white',
-    fontSize: 16,
     fontWeight: '600',
   },
 })
