@@ -7,6 +7,7 @@ const PlaylistCardHome = ({
   handleListenOnSpotify,
   creatingPlaylist,
 }) => {
+
   return (
     <View style={styles.playlistCard}>
       <View style={styles.playlistContent}>
@@ -21,7 +22,7 @@ const PlaylistCardHome = ({
             <MaterialCommunityIcons
               name="music-note"
               size={40}
-              color="rgba(255, 255, 255, 0.3)"
+              color="rgba(255, 255, 255, 1)"
             />
           </View>
         )}

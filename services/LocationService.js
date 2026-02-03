@@ -1,7 +1,7 @@
 //LocationService.js - With background location support and commute timer fix
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { Alert } from 'react-native';
+import { usePlaylistsStore } from '../store/playlistsStore.js';
 import { supabase } from '../supabase.js';
 
 const LOCATION_TASK_NAME = 'background-location-task';
@@ -46,6 +46,17 @@ class LocationService {
     return true;
   }
 
+  static async checkPermissions() {
+    // Check current permission status without requesting
+    const foregroundStatus = await Location.getForegroundPermissionsAsync();
+    const backgroundStatus = await Location.getBackgroundPermissionsAsync();
+    
+    return {
+      foreground: foregroundStatus.status === 'granted',
+      background: backgroundStatus.status === 'granted'
+    };
+  }
+
   static async getCurrentLocation() {
     try {
       const location = await Location.getCurrentPositionAsync({
@@ -79,15 +90,15 @@ class LocationService {
       this.currentUserId = userId; // Store for timer callback
 
       const { latitude, longitude } = location.coords;
-      
+
       const speed_mps = location.coords.speed;
       let finalCategory = "Other";
       let shouldUpdateDatabase = false;
       const COMMUTE_GRACE_PERIOD = 5 * 60 * 1000;
 
       // Check movement for battery optimization
-      const hasMovedSignificantly = this.lastKnownLocation ? 
-        this.haversine(this.lastKnownLocation.latitude, this.lastKnownLocation.longitude, latitude, longitude) >= 0.02 : 
+      const hasMovedSignificantly = this.lastKnownLocation ?
+        this.haversine(this.lastKnownLocation.latitude, this.lastKnownLocation.longitude, latitude, longitude) >= 0.02 :
         true; // Always true for first location
 
       // Timer logic runs regardless of movement
@@ -95,20 +106,20 @@ class LocationService {
         finalCategory = "Commute";
         this.commuteStopTime = null;
         shouldUpdateDatabase = true;
-        
+
         // Clear any existing grace period timer since we're moving again
         if (this.commuteGracePeriodTimer) {
           clearTimeout(this.commuteGracePeriodTimer);
           this.commuteGracePeriodTimer = null;
         }
-        
+
         console.log(`Speed detected. Setting context to Commute.`);
-      } 
+      }
       else if (this.lastKnownCategory === "Commute") {
         if (this.commuteStopTime === null) {
           this.commuteStopTime = Date.now();
           console.log(`Starting commute stop timer`);
-          
+
           // NEW: Schedule a forced check after grace period expires
           if (this.commuteGracePeriodTimer) {
             clearTimeout(this.commuteGracePeriodTimer);
@@ -122,10 +133,10 @@ class LocationService {
             this.commuteGracePeriodTimer = null;
           }, COMMUTE_GRACE_PERIOD + 1000); // 5 minutes + 1 second buffer
         }
-        
+
         const elapsed = Date.now() - this.commuteStopTime;
-        console.log(`Elapsed: ${(elapsed/1000/60).toFixed(1)} minutes`);
-        
+        console.log(`Elapsed: ${(elapsed / 1000 / 60).toFixed(1)} minutes`);
+
         if (Date.now() - this.commuteStopTime < COMMUTE_GRACE_PERIOD) {
           finalCategory = "Commute";
           console.log(`Stopped, but within the 5-minute commute grace period.`);
@@ -133,13 +144,13 @@ class LocationService {
           this.commuteStopTime = null;
           finalCategory = "Other";
           shouldUpdateDatabase = true;
-          
+
           // Clear timer since grace period naturally expired
           if (this.commuteGracePeriodTimer) {
             clearTimeout(this.commuteGracePeriodTimer);
             this.commuteGracePeriodTimer = null;
           }
-          
+
           console.log(`Commute grace period expired. Backend will determine new context.`);
         }
       }
@@ -147,43 +158,43 @@ class LocationService {
       // Update database if: category changed OR moved significantly OR first location
       if (shouldUpdateDatabase || hasMovedSignificantly || !this.lastKnownLocation) {
         console.log('Updating location...');
-        
+
         const now = new Date();
         const hour = now.getHours();
         const dayOfWeek = now.getDay();
         const timeOfDayCategory = (hour >= 4 && hour < 11) ? 'morning' : (hour >= 11 && hour < 18) ? 'afternoon' : 'night';
         const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        
+
         const data = {
-          user_id: userId, 
-          latitude, 
+          user_id: userId,
+          latitude,
           longitude,
           location_category: finalCategory,
-          time_of_day: hour, 
+          time_of_day: hour,
           time_of_day_category: timeOfDayCategory,
-          day_of_week: dayNames[dayOfWeek], 
+          day_of_week: dayNames[dayOfWeek],
           day_of_week_category: dayOfWeek,
           timestamp: new Date().toISOString()
         };
-    
+
         const { error } = await supabase.from('user_locations').insert(data);
-    
+
         if (error) {
           console.error('Failed to update user location:', error);
           return;
         } else {
           console.log('Saved location data successfully');
           this.lastKnownLocation = { latitude, longitude };
-          
+
           // Pass the location data directly to backend
           await this.triggerPlaylistGeneration(userId, data);
         }
-        
+
         this.lastKnownCategory = finalCategory;
       } else {
         console.log(`No significant change, skipping update`);
       }
-  
+
     } catch (error) {
       console.error('Location processing error:', error);
     }
@@ -191,20 +202,12 @@ class LocationService {
 
   static async triggerPlaylistGeneration(userId, locationData) {
     try {
-      console.log('Triggering playlist generation...');
-      console.log('Sending data:', JSON.stringify({ user_id: userId, location_data: locationData }));
-      const response = await fetch('https://ritmo-api.onrender.com/api/location-update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          user_id: userId,
-          location_data: locationData
-        })
-      });
-      const result = await response.json();
-      console.log('Render response:', result);
+      console.log('🎵 Triggering playlist generation from location update...');
+
+      await usePlaylistsStore.getState().triggerGeneration(userId, locationData);
+      console.log('✅ Playlist generation triggered');
     } catch (error) {
-      console.error('Failed to trigger playlist generation:', error);
+      console.error('❌ Failed to trigger playlist generation:', error);
     }
   }
 
@@ -254,13 +257,13 @@ class LocationService {
       if (isTaskDefined) {
         await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
       }
-      
+
       // Clear any pending grace period timer
       if (this.commuteGracePeriodTimer) {
         clearTimeout(this.commuteGracePeriodTimer);
         this.commuteGracePeriodTimer = null;
       }
-      
+
       this.isTracking = false;
       console.log('Background location tracking stopped');
     } catch (error) {

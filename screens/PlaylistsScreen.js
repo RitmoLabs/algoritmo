@@ -1,28 +1,28 @@
 // screens/PlaylistsScreen.js - Complete playlist management with search
-import React, { useState, useEffect, useCallback } from 'react'
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  FlatList, 
-  TextInput, 
-  Pressable, 
-  Alert, 
-  Linking,
-  RefreshControl 
-} from 'react-native'
-import { LinearGradient } from 'expo-linear-gradient'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
-import { useFocusEffect } from '@react-navigation/native'
-import { supabase } from '../supabase'
-import SpotifyService from '../services/SpotifyService'
-import PlaylistInteractionService from '../services/PlaylistInteractionService'
-import { hasInternet } from '../utils/NetworkHelper'
+import { LinearGradient } from 'expo-linear-gradient'
+import React, { useEffect, useState } from 'react'
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Linking,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TextInput,
+  View
+} from 'react-native'
 import { showToast } from '../components/ToastConfig'
+import PlaylistInteractionService from '../services/PlaylistInteractionService'
+import SpotifyService from '../services/SpotifyService'
+import { usePlaylistsStore } from '../store/playlistsStore'
+import { supabase } from '../supabase'
+import { hasInternet } from '../utils/NetworkHelper'
 
 export default function PlaylistsScreen() {
   const [user, setUser] = useState(null)
-  const [playlists, setPlaylists] = useState([])
   const [filteredPlaylists, setFilteredPlaylists] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
@@ -30,75 +30,23 @@ export default function PlaylistsScreen() {
   const [creatingPlaylist, setCreatingPlaylist] = useState({})
   const [selectedFilter, setSelectedFilter] = useState('all') // all, spotify, unsynced
 
-  useFocusEffect(
-    useCallback(() => {
-      fetchUserAndPlaylists()
-    }, [])
-  )
+  const { allPlaylists, fetchAllPlaylists, isLoading: playlistsLoading } = usePlaylistsStore()
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data: { user: currentUser } }) => {
+      if (currentUser) {
+        setUser(currentUser)
+        setLoading(false)
+      }
+    })
+  }, [])
 
   useEffect(() => {
     filterPlaylists()
-  }, [searchQuery, playlists, selectedFilter])
-
-  const fetchUserAndPlaylists = async () => {
-    const isConnected = await hasInternet()
-    if (!isConnected) {
-      showToast("info", "Info", "No Internet Connection")
-      return
-    }
-
-    try {
-      // Get current user
-      const { data: { user: currentUser } } = await supabase.auth.getUser()
-      if (!currentUser) return
-
-      setUser(currentUser)
-
-      // Fetch all playlists for this user
-      const { data, error } = await supabase
-        .from('personalized_playlists')
-        .select('*')
-        .eq('user_id', currentUser.id)
-        .order('created_at', { ascending: false })
-
-      if (error) {
-        console.error('Failed to fetch playlists:', error)
-        Alert.alert('Error', 'Failed to load playlists')
-      } else {
-        if (data?.length) {
-          // Deduplicate by context_snapshot
-          const uniquePlaylistsMap = {}
-          data.forEach((playlist) => {
-            const key = playlist.context_snapshot
-            if (!uniquePlaylistsMap[key]) {
-              uniquePlaylistsMap[key] = playlist
-            } else {
-              // Keep the latest playlist if duplicates exist
-              if (
-                new Date(playlist.created_at) >
-                new Date(uniquePlaylistsMap[key].created_at)
-              ) {
-                uniquePlaylistsMap[key] = playlist
-              }
-            }
-          })
-
-          const uniquePlaylists = Object.values(uniquePlaylistsMap)
-          setPlaylists(uniquePlaylists)
-        } else {
-          setPlaylists([])
-        }
-      }
-    } catch (error) {
-      console.error('Error fetching playlists:', error)
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }
+  }, [searchQuery, allPlaylists, selectedFilter])
 
   const filterPlaylists = () => {
-    let filtered = playlists
+    let filtered = allPlaylists
 
     // Apply search filter
     if (searchQuery.trim()) {
@@ -124,23 +72,23 @@ export default function PlaylistsScreen() {
   const handleListenOnSpotify = async (playlist) => {
     try {
       // Enhanced Spotify reconnection check
-      const needsReconnect = await SpotifyService.needsReauthentication(user.id)
-      if (needsReconnect) {
-        Alert.alert(
-          "Spotify Connection Required",
-          "Your Spotify connection has expired. Please reconnect to create playlists on Spotify.",
-          [
-            { text: "Cancel", style: "cancel" },
-            {
-              text: "Reconnect",
-              onPress: async () => {
-                await supabase.auth.signOut()
-              },
-            },
-          ]
-        )
-        return
-      }
+      // const needsReconnect = await SpotifyService.needsReauthentication(user.id)
+      // if (needsReconnect) {
+      //   Alert.alert(
+      //     "Spotify Connection Required",
+      //     "Your Spotify connection has expired. Please reconnect to create playlists on Spotify.",
+      //     [
+      //       { text: "Cancel", style: "cancel" },
+      //       {
+      //         text: "Reconnect",
+      //         onPress: async () => {
+      //           await supabase.auth.signOut()
+      //         },
+      //       },
+      //     ]
+      //   )
+      //   return
+      // }
 
       setCreatingPlaylist(prev => ({ ...prev, [playlist.playlist_id]: true }))
 
@@ -156,7 +104,7 @@ export default function PlaylistsScreen() {
       if (result.success) {
         // Track the successful Spotify creation - this is a strong positive signal
         await PlaylistInteractionService.boostPlaylistSongWeights(user.id, playlist.playlist_id)
-        
+
         // Enhanced success message with emoji
         Alert.alert("🎉 Playlist Created!", result.message, [
           { text: "Later", style: "cancel" },
@@ -166,17 +114,8 @@ export default function PlaylistsScreen() {
           },
         ])
 
-        // Update local state to reflect the playlist is now on Spotify
-        setPlaylists(prev => prev.map(p => 
-          p.playlist_id === playlist.playlist_id 
-            ? { 
-                ...p, 
-                created_on_spotify: true, 
-                spotify_playlist_url: result.spotify_url,
-                spotify_playlist_id: result.spotify_id 
-              }
-            : p
-        ))
+        // Refetch playlists to get updated state
+        await fetchAllPlaylists(user.id)
 
       } else {
         Alert.alert(
@@ -188,7 +127,7 @@ export default function PlaylistsScreen() {
 
     } catch (error) {
       console.error('Error creating Spotify playlist:', error)
-      
+
       // Enhanced error message categorization
       let errorMessage = "Failed to create playlist on Spotify. "
       let showReconnectOption = false
@@ -225,6 +164,7 @@ export default function PlaylistsScreen() {
           },
         ])
       } else {
+        console.log('errorMessage', error);
         Alert.alert("Something went wrong", errorMessage, [{ text: "OK" }])
       }
     } finally {
@@ -238,8 +178,8 @@ export default function PlaylistsScreen() {
       `Are you sure you want to delete "${playlist.playlist_name}"? This will only remove it from RITMO${playlist.created_on_spotify ? ' (it will remain on Spotify)' : ''}.`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Delete', 
+        {
+          text: 'Delete',
           style: 'destructive',
           onPress: async () => {
             try {
@@ -254,9 +194,9 @@ export default function PlaylistsScreen() {
                 throw error
               }
 
-              // Update local state
-              setPlaylists(prev => prev.filter(p => p.playlist_id !== playlist.playlist_id))
-              
+              // Refetch playlists to get updated state
+              await fetchAllPlaylists(user.id)
+
             } catch (error) {
               console.error('Error deleting playlist:', error)
               Alert.alert('Error', 'Failed to delete playlist')
@@ -267,9 +207,29 @@ export default function PlaylistsScreen() {
     )
   }
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
+    const isConnected = await hasInternet()
+    if (!isConnected) {
+      showToast("info", "Info", "No Internet Connection")
+      setRefreshing(false)
+      return
+    }
+
+    // Set refreshing immediately
     setRefreshing(true)
-    fetchUserAndPlaylists()
+
+    try {
+      // Get current user and refetch from store (will update both screens)
+      const { data: { user: currentUser } } = await supabase.auth.getUser()
+      if (currentUser) {
+        await fetchAllPlaylists(currentUser.id)
+      }
+    } catch (error) {
+      console.error('Error refreshing:', error)
+      setRefreshing(false)
+    }
+
+    setRefreshing(false)
   }
 
   const renderPlaylistItem = ({ item: playlist }) => (
@@ -278,10 +238,10 @@ export default function PlaylistsScreen() {
         <View style={styles.playlistInfo}>
           <View style={styles.playlistTitleRow}>
             <Text style={styles.playlistName}>{playlist.playlist_name}</Text>
-            <MaterialCommunityIcons 
-              name={playlist.created_on_spotify ? "spotify" : "playlist-music"} 
-              size={20} 
-              color={playlist.created_on_spotify ? "#1DB954" : "rgba(255, 255, 255, 0.7)"} 
+            <MaterialCommunityIcons
+              name={playlist.created_on_spotify ? "spotify" : "playlist-music"}
+              size={20}
+              color={playlist.created_on_spotify ? "#1DB954" : "rgba(255, 255, 255, 0.7)"}
             />
           </View>
           <Text style={styles.playlistContext}>
@@ -295,9 +255,9 @@ export default function PlaylistsScreen() {
           )}
         </View>
       </View>
-      
+
       <View style={styles.playlistActions}>
-        <Pressable 
+        <Pressable
           style={[
             styles.spotifyButton,
             playlist.created_on_spotify && styles.spotifyButtonActive
@@ -309,10 +269,10 @@ export default function PlaylistsScreen() {
             <Text style={styles.spotifyButtonText}>Creating...</Text>
           ) : (
             <>
-              <MaterialCommunityIcons 
-                name="spotify" 
-                size={16} 
-                color="white" 
+              <MaterialCommunityIcons
+                name="spotify"
+                size={16}
+                color="white"
               />
               <Text style={styles.spotifyButtonText}>
                 {playlist.created_on_spotify ? 'Open on Spotify' : 'Listen on Spotify'}
@@ -320,8 +280,8 @@ export default function PlaylistsScreen() {
             </>
           )}
         </Pressable>
-        
-        <Pressable 
+
+        <Pressable
           style={styles.deleteButton}
           onPress={() => handleDeletePlaylist(playlist)}
         >
@@ -338,7 +298,7 @@ export default function PlaylistsScreen() {
         {searchQuery ? 'No playlists found' : 'No playlists yet'}
       </Text>
       <Text style={styles.emptyText}>
-        {searchQuery 
+        {searchQuery
           ? 'Try adjusting your search terms or filters'
           : 'Start listening to Spotify and we\'ll create personalized playlists for you based on your context and listening habits.'
         }
@@ -349,11 +309,11 @@ export default function PlaylistsScreen() {
   const getFilterCount = (filter) => {
     switch (filter) {
       case 'all':
-        return playlists.length
+        return allPlaylists.length
       case 'spotify':
-        return playlists.filter(p => p.created_on_spotify).length
+        return allPlaylists.filter(p => p.created_on_spotify).length
       case 'unsynced':
-        return playlists.filter(p => !p.created_on_spotify).length
+        return allPlaylists.filter(p => !p.created_on_spotify).length
       default:
         return 0
     }
@@ -364,9 +324,15 @@ export default function PlaylistsScreen() {
       <View style={styles.header}>
         <Text style={styles.title}>Your Playlists</Text>
         <Text style={styles.subtitle}>
-          {playlists.length} total • {playlists.filter(p => p.created_on_spotify).length} on Spotify
+          {allPlaylists.length} total • {allPlaylists.filter(p => p.created_on_spotify).length} on Spotify
         </Text>
       </View>
+
+      {playlistsLoading && allPlaylists.length === 0 && (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="small" color="#1DB954" />
+        </View>
+      )}
 
       <View style={styles.searchContainer}>
         <View style={styles.searchBar}>
@@ -399,10 +365,10 @@ export default function PlaylistsScreen() {
               ]}
               onPress={() => setSelectedFilter(filter.key)}
             >
-              <MaterialCommunityIcons 
-                name={filter.icon} 
-                size={16} 
-                color={selectedFilter === filter.key ? 'white' : 'rgba(255, 255, 255, 0.7)'} 
+              <MaterialCommunityIcons
+                name={filter.icon}
+                size={16}
+                color={selectedFilter === filter.key ? 'white' : 'rgba(255, 255, 255, 0.7)'}
               />
               <Text style={[
                 styles.filterButtonText,
@@ -424,10 +390,12 @@ export default function PlaylistsScreen() {
         ListEmptyComponent={renderEmptyState}
         refreshControl={
           <RefreshControl
+            enabled={true}
             refreshing={refreshing}
             onRefresh={onRefresh}
             colors={['#1DB954']}
             tintColor="#1DB954"
+            style={{ backgroundColor: 'transparent' }}
           />
         }
       />
@@ -443,6 +411,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 60,
     paddingBottom: 20,
+  },
+  loadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 20,
   },
   title: {
     fontSize: 32,

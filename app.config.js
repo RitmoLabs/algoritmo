@@ -7,10 +7,15 @@ export default ({ config }) => ({
   slug: 'ritmo',
   version: '1.0.0',
   orientation: 'portrait',
-  icon: './assets/images/icon.png',
+  icon: './assets/images/appIcon.png',
   scheme: 'ritmo',
   platforms: ['ios', 'android', 'web'],
   userInterfaceStyle: 'automatic',
+  splash: {
+    image: './assets/images/splash.png',
+    resizeMode: 'contain',
+    backgroundColor: '#040306'
+  },
   updates: {
     url: `https://u.expo.dev/${process.env.EXPO_PROJECT_ID || '0c963ad7-897d-469f-add1-eaeb49fdeca7'}`
   },
@@ -34,7 +39,11 @@ export default ({ config }) => ({
     infoPlist: {
       NSLocationWhenInUseUsageDescription: 'RITMO uses your location to create personalized playlists based on where you are - home, gym, commute, or cafe.',
       NSLocationAlwaysAndWhenInUseUsageDescription: 'RITMO tracks your location in the background to label every song you listen to with accurate context, building perfect ambient playlists over time. Your location data is private and only used for personalization.',
-      UIBackgroundModes: ['location', 'fetch']
+      NSLocationAlwaysUsageDescription: 'Allow RITMO to access your location',
+      NSFaceIDUsageDescription: 'Allow RITMO to access your Face ID biometric data.',
+      UIBackgroundModes: ['location', 'fetch'],
+      ITSAppUsesNonExemptEncryption: false,
+      GMSApiKey: process.env.GOOGLE_MAPS_API_KEY
     },
     config: {
       googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY
@@ -43,7 +52,7 @@ export default ({ config }) => ({
   android: {
     ...config.android,
     adaptiveIcon: {
-      foregroundImage: './assets/images/adaptive-icon.png',
+      foregroundImage: './assets/images/appIcon.png',
       backgroundColor: '#ffffff'
     },
     edgeToEdgeEnabled: true,
@@ -68,17 +77,16 @@ export default ({ config }) => ({
   web: {
     bundler: 'metro',
     output: 'static',
-    favicon: './assets/images/favicon.png'
+    favicon: './assets/images/appIcon.png'
   },
   plugins: [
     'expo-router',
     [
       'expo-splash-screen',
       {
-        image: './assets/images/splash-icon.png',
-        imageWidth: 200,
+        image: './assets/images/splash.png',
         resizeMode: 'contain',
-        backgroundColor: '#ffffff'
+        backgroundColor: '#040306'
       }
     ],
     'expo-localization',

@@ -12,14 +12,14 @@ import {
   SafeAreaView,
   StyleSheet,
   Text,
-  View,
+  View
 } from "react-native";
-import { supabase } from '../supabase'
-import { onboardNewUser } from '../utils/onboardNewUser'
-import { hasInternet } from '../utils/NetworkHelper'
-import { showToast } from '../components/ToastConfig'
+import { showToast } from '../components/ToastConfig';
+import { supabase } from '../supabase';
+import { hasInternet } from '../utils/NetworkHelper';
+import { onboardNewUser } from '../utils/onboardNewUser';
 
-const extras = 
+const extras =
   Constants.expoConfig?.extra ||
   Constants.manifest?.extra || {
     SPOTIFY_CLIENT_ID: process.env.SPOTIFY_CLIENT_ID,
@@ -36,18 +36,18 @@ const discovery = {
   tokenEndpoint: 'https://accounts.spotify.com/api/token',
 }
 
-export default function AuthScreen({ onSignIn }) {
+export default function AuthScreen({ onSignIn, initialDataLoading = false }) {
   const [loading, setLoading] = useState(false)
-  
+
   const redirectUri = AuthSession.makeRedirectUri({
     scheme: 'ritmo',
     path: 'auth',
     useProxy: false
   })
-  
+
   // console.log('🔗 redirectUri =', redirectUri)
   // console.log('🎵 clientId =', clientId)
-  
+
   // CRITICAL: Use show_dialog and access_type to force refresh token
   const [request, response, promptAsync] = useAuthRequest(
     {
@@ -74,18 +74,18 @@ export default function AuthScreen({ onSignIn }) {
     },
     discovery
   )
-  
+
   useEffect(() => {
     const handleAuthResponse = async () => {
       if (response?.type === 'success' && response.params?.code) {
         // console.log("✅ Got auth code:", response.params.code)
         setLoading(true)
-        
+
         try {
           // Step 1: Exchange code for Spotify tokens using PKCE
           // console.log("🔄 Exchanging code for tokens...")
           // console.log("📝 Code verifier:", request.codeVerifier ? 'Present' : 'Missing')
-          
+
           const tokenRequestBody = new URLSearchParams({
             grant_type: 'authorization_code',
             code: response.params.code,
@@ -93,7 +93,7 @@ export default function AuthScreen({ onSignIn }) {
             client_id: clientId,
             code_verifier: request.codeVerifier,
           }).toString()
-          
+
           const tokenResponse = await fetch('https://accounts.spotify.com/api/token', {
             method: 'POST',
             headers: {
@@ -101,10 +101,10 @@ export default function AuthScreen({ onSignIn }) {
             },
             body: tokenRequestBody
           })
-          
+
           const tokenText = await tokenResponse.text()
           // console.log("📥 Token response status:", tokenResponse.status)
-          
+
           let tokens
           try {
             tokens = JSON.parse(tokenText)
@@ -112,7 +112,7 @@ export default function AuthScreen({ onSignIn }) {
             console.error("❌ Failed to parse token response:", tokenText)
             throw new Error('Invalid token response from Spotify')
           }
-          
+
           // console.log("🔑 Spotify tokens received:", {
           //   access_token: tokens.access_token ? `Present (${tokens.access_token.substring(0, 10)}...)` : 'Missing',
           //   refresh_token: tokens.refresh_token ? `Present (${tokens.refresh_token.substring(0, 10)}...)` : 'Missing',
@@ -121,11 +121,11 @@ export default function AuthScreen({ onSignIn }) {
           // })
 
           // console.log("💾 Storing original refresh token without testing to prevent rotation...")
-       
+
           if (!tokens.access_token) {
             throw new Error('No access token received from Spotify')
           }
-          
+
           if (!tokens.refresh_token) {
             console.warn("⚠️ WARNING: No refresh token received! This might be because:")
             console.warn("  1. User didn't approve all scopes")
@@ -137,14 +137,14 @@ export default function AuthScreen({ onSignIn }) {
               [{ text: 'OK' }]
             )
           }
-          
+
           // Step 2: Get Spotify user profile with enhanced error handling
           const profileResponse = await fetch('https://api.spotify.com/v1/me', {
             headers: {
               'Authorization': `Bearer ${tokens.access_token}`
             }
           })
-          
+
           const profileText = await profileResponse.text()
           let profile
           try {
@@ -172,32 +172,32 @@ export default function AuthScreen({ onSignIn }) {
             }
             return
           }
-          
+
           // console.log("👤 Spotify profile:", {
           //   id: profile.id,
           //   email: profile.email,
           //   display_name: profile.display_name
           // })
-          
+
           const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
           // console.log(`🕐 Device timezone detected: ${deviceTimezone}`)
-          
+
           // Step 3: Try to sign in first (most users are returning)
           let user = null
           let session = null
-          
+
           // console.log("👤 Attempting sign in for returning user...")
           const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
             email: profile.email,
             password: `spotify_${profile.id}_${profile.email}`,
           })
-          
+
           if (signInData?.user) {
             // Existing user - update tokens and profile data
             // console.log("✅ Sign in successful for existing user")
             user = signInData.user
             session = signInData.session
-            
+
             if (tokens.refresh_token) {
               const { error: updateError } = await supabase.auth.updateUser({
                 data: {
@@ -215,11 +215,11 @@ export default function AuthScreen({ onSignIn }) {
               email: profile.email,
               password: `spotify_${profile.id}_temp`,
             })
-            
+
             if (altSignInData?.user) {
               user = altSignInData.user
               session = altSignInData.session
-              
+
               if (tokens.refresh_token) {
                 const { error: updateError } = await supabase.auth.updateUser({
                   data: {
@@ -246,25 +246,25 @@ export default function AuthScreen({ onSignIn }) {
                   }
                 }
               })
-              
+
               if (signUpError) throw signUpError
-              
+
               const { data: newSignInData, error: newSignInError } = await supabase.auth.signInWithPassword({
                 email: profile.email,
                 password: `spotify_${profile.id}_${profile.email}`,
               })
-              
+
               if (newSignInError) throw newSignInError
-              
+
               user = newSignInData?.user
               session = newSignInData?.session
             }
           }
-          
+
           if (user) {
             // Step 4: CRITICAL - Store the refresh token in active_listeners
             const refreshTokenToStore = tokens.refresh_token || `MANUAL_${profile.id}_${Date.now()}`
-            
+
             // console.log("💾 Storing refresh token in active_listeners...")
             const { error: listenerError } = await supabase
               .from('active_listeners')
@@ -276,7 +276,7 @@ export default function AuthScreen({ onSignIn }) {
               }, {
                 onConflict: 'user_id'
               })
-            
+
             if (listenerError) {
               console.error("❌ Failed to store refresh token:", listenerError)
               Alert.alert(
@@ -287,7 +287,7 @@ export default function AuthScreen({ onSignIn }) {
             } else {
               // console.log("✅ Refresh token stored successfully in active_listeners.")
             }
-            
+
             // Step 5: Onboard user (to set timezone etc.) and sign in
             const userWithOnboardingData = {
               ...user,
@@ -298,19 +298,19 @@ export default function AuthScreen({ onSignIn }) {
                 timezone: deviceTimezone
               }
             }
-            
+
             try {
               await onboardNewUser(userWithOnboardingData)
               // console.log("✅ User onboarded successfully")
             } catch (onboardError) {
               console.error("⚠️ Onboarding error (non-fatal):", onboardError)
             }
-            
+
             onSignIn(user)
           } else {
             throw new Error("Failed to create or sign in user")
           }
-          
+
         } catch (err) {
           console.error('❌ Auth process failed:', err)
           Alert.alert('Authentication Error', err.message || 'Failed to authenticate with Spotify')
@@ -322,10 +322,10 @@ export default function AuthScreen({ onSignIn }) {
         Alert.alert('Authentication Error', response.error?.description || 'Authentication failed')
       }
     }
-    
+
     handleAuthResponse()
   }, [response])
-  
+
   const onSpotifyPress = async () => {
     const isConnected = await hasInternet()
     if (!isConnected) {
@@ -345,12 +345,12 @@ export default function AuthScreen({ onSignIn }) {
     //   scopes: request.scopes,
     //   codeChallenge: request.codeChallenge ? 'Present' : 'Missing',
     // })
-    
+
     const result = await promptAsync()
     // console.log("🎯 OAuth prompt result:", result)
     setLoading(false)
   }
-  
+
   return (
     <LinearGradient colors={['#040306', '#131624']} style={styles.container}>
       <SafeAreaView style={{ height: 80 }} />
@@ -364,12 +364,12 @@ export default function AuthScreen({ onSignIn }) {
           Your songs exactly when you want to hear them.
         </Text>
         <Pressable
-          style={[styles.button, (!request || loading) && { opacity: 0.5 }]}
+          style={[styles.button, (!request || loading || initialDataLoading) && { opacity: 0.7 }]}
           onPress={onSpotifyPress}
-          disabled={loading || !request}
+          disabled={loading || !request || initialDataLoading}
         >
           <Text style={styles.buttonText}>
-            {loading ? 'Connecting...' : 'Continue with Spotify'}
+            {loading || initialDataLoading ? 'Connecting...' : 'Continue with Spotify'}
           </Text>
         </Pressable>
       </View>
@@ -378,10 +378,10 @@ export default function AuthScreen({ onSignIn }) {
 }
 
 const styles = StyleSheet.create({
-  container:  { flex: 1 },
-  content:    { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
-  logo:       { width: 150, height: 150 },
-  tagline:    { color: '#fff', fontSize: 30, fontWeight: 'bold', textAlign: 'center', marginTop: 40 },
-  button:     { backgroundColor: '#1DB954', padding: 10, marginTop: 40, width: 300, borderRadius: 25, alignItems: 'center' },
+  container: { flex: 1 },
+  content: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
+  logo: { width: 150, height: 150 },
+  tagline: { color: '#fff', fontSize: 30, fontWeight: 'bold', textAlign: 'center', marginTop: 40 },
+  button: { backgroundColor: '#1DB954', padding: 10, marginTop: 40, width: 300, borderRadius: 25, alignItems: 'center' },
   buttonText: { color: '#fff', fontSize: 18, fontWeight: '600' }
 })

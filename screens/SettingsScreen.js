@@ -1,4 +1,5 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Application from "expo-application";
 import * as IntentLauncher from "expo-intent-launcher";
 import { LinearGradient } from "expo-linear-gradient";
@@ -19,12 +20,13 @@ import {
   TextInput,
   View,
 } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { supabase } from "../supabase";
 import PermissionEducationModal from "../components/PermissionEducationModal";
 import { showToast } from "../components/ToastConfig";
-import { useSettingsStore } from "../store/settingsStore";
 import LocationService from "../services/LocationService";
+import { useInitialDataStore } from "../store/initialDataStore";
+import { usePlaylistsStore } from "../store/playlistsStore";
+import { useSettingsStore } from "../store/settingsStore";
+import { supabase } from "../supabase";
 
 export default function SettingsScreen({ navigation }) {
   const {
@@ -35,19 +37,29 @@ export default function SettingsScreen({ navigation }) {
     clearSettings,
   } = useSettingsStore();
 
+  const { clearPlaylists } = usePlaylistsStore();
+  const { initialUserSettings, initialIsPremium } = useInitialDataStore();
+
   const [locationLoader, setLocationLoader] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [modalStep, setModalStep] = useState(1);
   const [promoCode, setPromoCode] = useState("");
-  const [zipCode, setZipCode] = useState("");
-  const [userSettings, setUserSettings] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isPremium, setIsPremium] = useState(false);
+  const [zipCode, setZipCode] = useState(initialUserSettings?.zip_code ?? "");
+  const [userSettings, setUserSettings] = useState(initialUserSettings ?? null);
+  const [isLoading, setIsLoading] = useState(!initialUserSettings);
+  const [isPremium, setIsPremium] = useState(initialIsPremium ?? false);
 
   useEffect(() => {
-    loadUserSettings();
+    if (initialUserSettings) {
+      setUserSettings(initialUserSettings);
+      setZipCode(initialUserSettings.zip_code ?? "");
+      setIsPremium(initialIsPremium);
+      setIsLoading(false);
+    } else {
+      loadUserSettings();
+      checkPremiumStatus();
+    }
     checkCurrentPermissions();
-    checkPremiumStatus();
   }, []);
 
   const handleNavigateToHome = () => {
@@ -472,8 +484,9 @@ export default function SettingsScreen({ navigation }) {
               await LocationService.stopTracking();
             }
 
-            // Clear Zustand store - this resets both toggles to false
+            // Clear Zustand stores
             clearSettings();
+            clearPlaylists();
 
             // Reset local component state
             setUserSettings(null);
