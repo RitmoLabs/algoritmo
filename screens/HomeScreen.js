@@ -1,6 +1,7 @@
 // screens/HomeScreen.js - With playlist covers and local filtering
 import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
+import { useIsFocused } from '@react-navigation/native'
 import { LinearGradient } from 'expo-linear-gradient'
 import React, { useEffect, useState } from 'react'
 import {
@@ -27,6 +28,7 @@ export default function HomeScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false)
   const [isShowingFallback, setIsShowingFallback] = useState(false)
   const [tintColor, setTintColor] = useState("#ffffff");
+  const isFocused = useIsFocused()
   const { allPlaylists, fetchAllPlaylists, triggerGeneration, isLoading: playlistsLoading, hasInitiallyLoaded, isGenerating } = usePlaylistsStore()
 
   useEffect(() => {
@@ -38,6 +40,13 @@ export default function HomeScreen({ navigation }) {
       setTintColor("#1DB954");
     }, 1000)
   }, [])
+
+  // Reset refreshing state when screen comes into focus if it was stuck
+  useEffect(() => {
+    if (isFocused && !playlistsLoading && refreshing) {
+      setRefreshing(false)
+    }
+  }, [isFocused, playlistsLoading, refreshing])
 
   useEffect(() => {
     if (allPlaylists.length === 0) {
@@ -411,7 +420,7 @@ export default function HomeScreen({ navigation }) {
               refreshControl={
                 <RefreshControl
                   enabled={true}
-                  refreshing={refreshing || playlistsLoading}
+                  refreshing={refreshing || (isFocused && playlistsLoading)}
                   onRefresh={onRefresh}
                   colors={[tintColor]}
                   tintColor={tintColor}

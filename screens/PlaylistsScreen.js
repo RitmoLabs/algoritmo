@@ -1,5 +1,6 @@
 // screens/PlaylistsScreen.js - Complete playlist management with search
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
+import { useIsFocused } from '@react-navigation/native'
 import { LinearGradient } from 'expo-linear-gradient'
 import React, { useEffect, useState } from 'react'
 import {
@@ -31,6 +32,7 @@ export default function PlaylistsScreen() {
   const [selectedFilter, setSelectedFilter] = useState('all') // all, spotify, unsynced
   const [tintColor, setTintColor] = useState("#ffffff");
 
+  const isFocused = useIsFocused()
   const { allPlaylists, fetchAllPlaylists, isLoading: playlistsLoading } = usePlaylistsStore()
 
   useEffect(() => {
@@ -51,6 +53,13 @@ export default function PlaylistsScreen() {
       setTintColor("#1DB954");
     }, 1000)
   }, [])
+
+  // Reset refreshing state when screen comes into focus if it was stuck
+  useEffect(() => {
+    if (isFocused && !playlistsLoading && refreshing) {
+      setRefreshing(false)
+    }
+  }, [isFocused, playlistsLoading, refreshing])
 
   const filterPlaylists = () => {
     let filtered = allPlaylists
@@ -398,7 +407,7 @@ export default function PlaylistsScreen() {
         refreshControl={
           <RefreshControl
             enabled={true}
-            refreshing={refreshing || playlistsLoading}
+            refreshing={refreshing || (isFocused && playlistsLoading)}
             onRefresh={onRefresh}
             bounces={!refreshing}
             colors={[tintColor]}
