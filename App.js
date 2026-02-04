@@ -189,8 +189,6 @@ export default function App() {
 
         setUser(u)
         setIsCheckingSession(false)
-        setIsInitialDataReady(false)
-        useInitialDataStore.getState().clearInitialData()
 
         initializeUserTimezoneAndPermissions(u.id, deviceTimezone, handlePermissionFlow, 'auth state change')
       } else {

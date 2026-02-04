@@ -49,10 +49,12 @@ export const usePlaylistsStore = create((set, get) => ({
   },
 
   // Fetch all playlists
-  fetchAllPlaylists: async (userId) => {
+  fetchAllPlaylists: async (userId, shouldSetLoading = true) => {
     if (!userId) return;
 
-    set({ isLoading: true });
+    if (shouldSetLoading) {
+      set({ isLoading: true });
+    }
 
     try {
       console.log("📥 [PlaylistsStore] Fetching all playlists for user:", userId);
@@ -71,7 +73,9 @@ export const usePlaylistsStore = create((set, get) => ({
 
       if (error) {
         console.error("❌ [PlaylistsStore] Error fetching playlists:", error);
-        set({ isLoading: false });
+        if (shouldSetLoading) {
+          set({ isLoading: false });
+        }
         return;
       }
 

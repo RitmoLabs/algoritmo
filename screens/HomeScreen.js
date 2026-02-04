@@ -3,7 +3,9 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons'
 import { LinearGradient } from 'expo-linear-gradient'
 import React, { useEffect, useState } from 'react'
-import { Alert, FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native'
+import {
+  Alert, FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View
+} from 'react-native'
 import AnimatedDots from '../components/AnimatedDots'
 import PlaylistCardHome from '../components/PlaylistCardHome'
 import { showToast } from '../components/ToastConfig'
@@ -24,11 +26,17 @@ export default function HomeScreen({ navigation }) {
   const [currentContext, setCurrentContext] = useState(initialContextFromStore ?? null)
   const [refreshing, setRefreshing] = useState(false)
   const [isShowingFallback, setIsShowingFallback] = useState(false)
-
+  const [tintColor, setTintColor] = useState("#ffffff");
   const { allPlaylists, fetchAllPlaylists, triggerGeneration, isLoading: playlistsLoading, hasInitiallyLoaded, isGenerating } = usePlaylistsStore()
 
   useEffect(() => {
     fetchUserAndContext()
+  }, [])
+
+  useEffect(() => {
+    setTimeout(() => {
+      setTintColor("#1DB954");
+    }, 1000)
   }, [])
 
   useEffect(() => {
@@ -62,7 +70,7 @@ export default function HomeScreen({ navigation }) {
       if (!currentUser) return
 
       setUser(currentUser)
-      
+
       setLoading(false)
 
       Promise.all([
@@ -124,7 +132,7 @@ export default function HomeScreen({ navigation }) {
       await fetchUserAndContext()
 
       // Fetch current playlists
-      await fetchAllPlaylists(currentUser.id)
+      await fetchAllPlaylists(currentUser.id, false)
 
       // Check if we need to trigger generation:
       // 1. No playlists exist, OR
@@ -394,7 +402,6 @@ export default function HomeScreen({ navigation }) {
         ) : playlists.length > 0 ? (
           <>
             <Text style={styles.sectionTitle}>Recommended for you</Text>
-
             <FlatList
               data={playlists}
               renderItem={renderPlaylistItem}
@@ -404,10 +411,10 @@ export default function HomeScreen({ navigation }) {
               refreshControl={
                 <RefreshControl
                   enabled={true}
-                  refreshing={refreshing}
+                  refreshing={refreshing || playlistsLoading}
                   onRefresh={onRefresh}
-                  colors={['#1DB954']}
-                  tintColor="#1DB954"
+                  colors={[tintColor]}
+                  tintColor={tintColor}
                   style={{ backgroundColor: 'transparent' }}
                 />
               }

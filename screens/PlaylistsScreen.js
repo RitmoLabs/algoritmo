@@ -29,6 +29,7 @@ export default function PlaylistsScreen() {
   const [refreshing, setRefreshing] = useState(false)
   const [creatingPlaylist, setCreatingPlaylist] = useState({})
   const [selectedFilter, setSelectedFilter] = useState('all') // all, spotify, unsynced
+  const [tintColor, setTintColor] = useState("#ffffff");
 
   const { allPlaylists, fetchAllPlaylists, isLoading: playlistsLoading } = usePlaylistsStore()
 
@@ -44,6 +45,12 @@ export default function PlaylistsScreen() {
   useEffect(() => {
     filterPlaylists()
   }, [searchQuery, allPlaylists, selectedFilter])
+
+  useEffect(() => {
+    setTimeout(() => {
+      setTintColor("#1DB954");
+    }, 1000)
+  }, [])
 
   const filterPlaylists = () => {
     let filtered = allPlaylists
@@ -215,14 +222,14 @@ export default function PlaylistsScreen() {
       return
     }
 
-    // Set refreshing immediately
+    // Set refreshing with delay for an attempt to fix refresh icon issue
     setRefreshing(true)
 
     try {
       // Get current user and refetch from store (will update both screens)
       const { data: { user: currentUser } } = await supabase.auth.getUser()
       if (currentUser) {
-        await fetchAllPlaylists(currentUser.id)
+        await fetchAllPlaylists(currentUser.id, false)
       }
     } catch (error) {
       console.error('Error refreshing:', error)
@@ -391,10 +398,11 @@ export default function PlaylistsScreen() {
         refreshControl={
           <RefreshControl
             enabled={true}
-            refreshing={refreshing}
+            refreshing={refreshing || playlistsLoading}
             onRefresh={onRefresh}
-            colors={['#1DB954']}
-            tintColor="#1DB954"
+            bounces={!refreshing}
+            colors={[tintColor]}
+            tintColor={tintColor}
             style={{ backgroundColor: 'transparent' }}
           />
         }
