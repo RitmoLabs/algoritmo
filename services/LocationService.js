@@ -50,7 +50,7 @@ class LocationService {
     // Check current permission status without requesting
     const foregroundStatus = await Location.getForegroundPermissionsAsync();
     const backgroundStatus = await Location.getBackgroundPermissionsAsync();
-    
+
     return {
       foreground: foregroundStatus.status === 'granted',
       background: backgroundStatus.status === 'granted'

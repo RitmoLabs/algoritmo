@@ -10,8 +10,10 @@ import {
 import AnimatedDots from '../components/AnimatedDots'
 import PlaylistCardHome from '../components/PlaylistCardHome'
 import { showToast } from '../components/ToastConfig'
+import { fetchAndUpdateContext } from '../services/ContextService'
 import PlaylistInteractionService from '../services/PlaylistInteractionService'
 import SpotifyService from '../services/SpotifyService'
+import { useContextStore } from '../store/contextStore'
 import { useInitialDataStore } from '../store/initialDataStore'
 import { usePlaylistsStore } from '../store/playlistsStore'
 import { supabase } from '../supabase'
@@ -24,12 +26,12 @@ export default function HomeScreen({ navigation }) {
   const [playlists, setPlaylists] = useState([]) // Filtered playlists for display
   const [loading, setLoading] = useState(false)
   const [creatingPlaylist, setCreatingPlaylist] = useState({})
-  const [currentContext, setCurrentContext] = useState(initialContextFromStore ?? null)
   const [refreshing, setRefreshing] = useState(false)
   const [isShowingFallback, setIsShowingFallback] = useState(false)
   const [tintColor, setTintColor] = useState("#ffffff");
   const isFocused = useIsFocused()
   const { allPlaylists, fetchAllPlaylists, triggerGeneration, isLoading: playlistsLoading, hasInitiallyLoaded, isGenerating } = usePlaylistsStore()
+  const { currentContext, setCurrentContext } = useContextStore()
 
   useEffect(() => {
     fetchUserAndContext()
@@ -43,10 +45,10 @@ export default function HomeScreen({ navigation }) {
 
   // Reset refreshing state when screen comes into focus if it was stuck
   useEffect(() => {
-    if (isFocused && !playlistsLoading && refreshing) {
-      setRefreshing(false)
+    if (initialContextFromStore && !currentContext) {
+      setCurrentContext(initialContextFromStore)
     }
-  }, [isFocused, playlistsLoading, refreshing])
+  }, [initialContextFromStore])
 
   useEffect(() => {
     if (allPlaylists.length === 0) {
@@ -82,34 +84,22 @@ export default function HomeScreen({ navigation }) {
 
       setLoading(false)
 
-      Promise.all([
-        supabase
-          .from('users')
-          .select('timezone')
-          .eq('id', currentUser.id)
-          .single(),
-        supabase
-          .from('user_locations')
-          .select('user_id, latitude, longitude, location_category, time_of_day, time_of_day_category, day_of_week, day_of_week_category, weather_category, timestamp')
-          .eq('user_id', currentUser.id)
-          .order('timestamp', { ascending: false })
-          .limit(1)
-      ]).then(async ([{ data: userData }, { data: locationData }]) => {
-        const context = locationData?.[0]
-        if (!context) return
+      const context = await fetchAndUpdateContext(currentUser.id)
 
-        setCurrentContext(context)
+      const { data: userData } = await supabase
+        .from('users')
+        .select('timezone')
+        .eq('id', currentUser.id)
+        .single()
 
+      if (context) {
         const userTimezone = userData?.timezone || 'UTC'
         const timeOfDay = context.time_of_day_category
         const displayName = currentUser?.user_metadata?.full_name ||
           currentUser?.email?.split('@')[0] ||
           'there'
         setGreeting(`${getGreeting(timeOfDay, userTimezone)}, ${displayName}`)
-
-      }).catch(error => {
-        console.error('Background context update failed:', error)
-      })
+      }
 
     } catch (error) {
       console.error('Error fetching user context:', error)
@@ -137,11 +127,13 @@ export default function HomeScreen({ navigation }) {
         return
       }
 
-      // Refresh context first to get latest location data
+      await fetchAndUpdateContext(currentUser.id)
       await fetchUserAndContext()
 
       // Fetch current playlists
       await fetchAllPlaylists(currentUser.id, false)
+
+      const { currentContext: latestContext } = useContextStore.getState()
 
       // Check if we need to trigger generation:
       // 1. No playlists exist, OR
@@ -150,19 +142,19 @@ export default function HomeScreen({ navigation }) {
       let needsGeneration = currentPlaylists.length === 0
 
       // If we have playlists and context, check if any match the context
-      if (!needsGeneration && currentContext && currentPlaylists.length > 0) {
+      if (!needsGeneration && latestContext && currentPlaylists.length > 0) {
         const hasMatchingPlaylist = currentPlaylists.some(playlist => {
           let matches = true
-          if (currentContext.location_category && playlist.location_category !== currentContext.location_category) {
+          if (latestContext.location_category && playlist.location_category !== latestContext.location_category) {
             matches = false
           }
-          if (currentContext.weather_category && playlist.weather_category !== currentContext.weather_category) {
+          if (latestContext.weather_category && playlist.weather_category !== latestContext.weather_category) {
             matches = false
           }
-          if (currentContext.time_of_day_category && playlist.time_of_day_category !== currentContext.time_of_day_category) {
+          if (latestContext.time_of_day_category && playlist.time_of_day_category !== latestContext.time_of_day_category) {
             matches = false
           }
-          if (currentContext.day_of_week_category !== undefined && String(playlist.day_of_week_category) !== String(currentContext.day_of_week_category)) {
+          if (latestContext.day_of_week_category !== undefined && String(playlist.day_of_week_category) !== String(latestContext.day_of_week_category)) {
             matches = false
           }
           return matches
@@ -170,20 +162,19 @@ export default function HomeScreen({ navigation }) {
         needsGeneration = !hasMatchingPlaylist
       }
 
-      if (needsGeneration && currentContext) {
+      if (needsGeneration && latestContext) {
         console.log('🔄 Refresh: Triggering generation because no playlists or no context match')
-        // Include all required fields that API expects
         const locationDataForGeneration = {
-          user_id: currentContext.user_id || currentUser.id,
-          latitude: currentContext.latitude,
-          longitude: currentContext.longitude,
-          location_category: currentContext.location_category,
-          time_of_day: currentContext.time_of_day,
-          time_of_day_category: currentContext.time_of_day_category,
-          day_of_week: currentContext.day_of_week,
-          day_of_week_category: currentContext.day_of_week_category,
-          weather_category: currentContext.weather_category,
-          timestamp: currentContext.timestamp
+          user_id: latestContext.user_id || currentUser.id,
+          latitude: latestContext.latitude,
+          longitude: latestContext.longitude,
+          location_category: latestContext.location_category,
+          time_of_day: latestContext.time_of_day,
+          time_of_day_category: latestContext.time_of_day_category,
+          day_of_week: latestContext.day_of_week,
+          day_of_week_category: latestContext.day_of_week_category,
+          weather_category: latestContext.weather_category,
+          timestamp: latestContext.timestamp
         }
 
         await triggerGeneration(currentUser.id, locationDataForGeneration)
@@ -420,7 +411,7 @@ export default function HomeScreen({ navigation }) {
               refreshControl={
                 <RefreshControl
                   enabled={true}
-                  refreshing={refreshing || (isFocused && playlistsLoading)}
+                  refreshing={refreshing}
                   onRefresh={onRefresh}
                   colors={[tintColor]}
                   tintColor={tintColor}

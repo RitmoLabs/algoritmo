@@ -16,6 +16,7 @@ import {
   View
 } from 'react-native'
 import { showToast } from '../components/ToastConfig'
+import { fetchAndUpdateContext } from '../services/ContextService'
 import PlaylistInteractionService from '../services/PlaylistInteractionService'
 import SpotifyService from '../services/SpotifyService'
 import { usePlaylistsStore } from '../store/playlistsStore'
@@ -53,13 +54,6 @@ export default function PlaylistsScreen() {
       setTintColor("#1DB954");
     }, 1000)
   }, [])
-
-  // Reset refreshing state when screen comes into focus if it was stuck
-  useEffect(() => {
-    if (isFocused && !playlistsLoading && refreshing) {
-      setRefreshing(false)
-    }
-  }, [isFocused, playlistsLoading, refreshing])
 
   const filterPlaylists = () => {
     let filtered = allPlaylists
@@ -231,15 +225,18 @@ export default function PlaylistsScreen() {
       return
     }
 
-    // Set refreshing with delay for an attempt to fix refresh icon issue
     setRefreshing(true)
 
     try {
-      // Get current user and refetch from store (will update both screens)
       const { data: { user: currentUser } } = await supabase.auth.getUser()
-      if (currentUser) {
-        await fetchAllPlaylists(currentUser.id, false)
+      if (!currentUser) {
+        setRefreshing(false)
+        return
       }
+
+      await fetchAndUpdateContext(currentUser.id)
+
+      await fetchAllPlaylists(currentUser.id, false)
     } catch (error) {
       console.error('Error refreshing:', error)
       setRefreshing(false)
@@ -407,9 +404,8 @@ export default function PlaylistsScreen() {
         refreshControl={
           <RefreshControl
             enabled={true}
-            refreshing={refreshing || (isFocused && playlistsLoading)}
+            refreshing={refreshing}
             onRefresh={onRefresh}
-            bounces={!refreshing}
             colors={[tintColor]}
             tintColor={tintColor}
             style={{ backgroundColor: 'transparent' }}

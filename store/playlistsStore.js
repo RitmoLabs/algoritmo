@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useContextStore } from "../store/contextStore";
 import { supabase } from "../supabase";
 
 export const usePlaylistsStore = create((set, get) => ({
@@ -19,6 +20,13 @@ export const usePlaylistsStore = create((set, get) => ({
         user_id: userId,
         location_data: locationData
       }));
+
+      // Update context store BEFORE making the API call
+      // This ensures the context is updated before playlists are fetched and filtered
+      if (locationData) {
+        useContextStore.getState().setCurrentContext(locationData);
+        console.log('🔄 [PlaylistsStore] Context updated before generation');
+      }
 
       const response = await fetch('https://ritmo-api.onrender.com/api/location-update', {
         method: 'POST',

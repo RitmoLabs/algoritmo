@@ -1,8 +1,8 @@
 // components/PlaylistsProvider.js
 import { useEffect } from "react";
 import { AppState } from "react-native";
+import { fetchAndUpdateContext } from "../services/ContextService";
 import { usePlaylistsStore } from "../store/playlistsStore";
-import { supabase } from "../supabase";
 
 export default function PlaylistsProvider({ children, userId }) {
   const { fetchAllPlaylists, triggerGeneration } = usePlaylistsStore();
@@ -28,14 +28,8 @@ export default function PlaylistsProvider({ children, userId }) {
       console.log("⏰ [PlaylistsProvider] Generating and fetching playlists");
 
       try {
-        // Get current context
-        const { data: locationData } = await supabase
-          .from('user_locations')
-          .select('user_id, latitude, longitude, location_category, time_of_day, time_of_day_category, day_of_week, day_of_week_category, weather_category, timestamp')
-          .eq('user_id', userId)
-          .order('timestamp', { ascending: false })
-          .limit(1)
-          .single();
+        // Fetch and update context (this updates the context store automatically)
+        const locationData = await fetchAndUpdateContext(userId);
 
         if (locationData) {
           const locationDataForGeneration = {
