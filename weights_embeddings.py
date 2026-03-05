@@ -42,7 +42,7 @@ weight_mapping = {
     "day_of_week_category_sunday": "u_weight"
 }
 
-# --- FIX 4: Temporal decay boost ---
+# --- FIX 4: Temporal decay ---
 def get_weight_boost(row, now=None):
     if now is None:
         now = datetime.now(timezone.utc)
@@ -50,7 +50,7 @@ def get_weight_boost(row, now=None):
     try:
         ts = pd.to_datetime(row['timestamp'], utc=True)
         days_ago = (now - ts).days
-        decay = np.exp(-0.01 * days_ago)  # gentle decay, ~half weight after ~70 days
+        decay = np.exp(-0.01 * days_ago)
         boost *= decay
     except:
         pass
@@ -78,12 +78,6 @@ for col in ['location_category', 'weather_category', 'time_of_day_category']:
 
 df["day_of_week_category"] = df["day_of_week_category"].apply(convert_day)
 
-# --- FIX 3: Add interaction features ---
-df["location_time"] = df["location_category"] + "_" + df["time_of_day_category"]
-df["location_day"] = df["location_category"] + "_" + df["day_of_week_category"]
-
-extended_features = features + ["location_time", "location_day"]
-
 # --- FIX 2: Per-user model training with global fallback ---
 MIN_PLAYS_FOR_USER_MODEL = 20
 
@@ -92,10 +86,10 @@ user_models = {}
 user_preprocessors = {}
 
 # Train global fallback model first
-X_global = df[extended_features]
+X_global = df[features]
 y_global = df['played'].astype(int)
 global_encoder = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
-global_preprocessor = ColumnTransformer([('cat', global_encoder, extended_features)])
+global_preprocessor = ColumnTransformer([('cat', global_encoder, features)])
 X_global_encoded = global_preprocessor.fit_transform(X_global)
 global_model = BayesianRidge()
 global_model.fit(X_global_encoded, y_global)
@@ -106,10 +100,10 @@ for user_id in all_user_ids:
     user_df = df[df['user_id'] == user_id]
     if len(user_df) >= MIN_PLAYS_FOR_USER_MODEL:
         try:
-            X_user = user_df[extended_features]
+            X_user = user_df[features]
             y_user = user_df['played'].astype(int)
             user_encoder = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
-            user_preprocessor = ColumnTransformer([('cat', user_encoder, extended_features)])
+            user_preprocessor = ColumnTransformer([('cat', user_encoder, features)])
             X_user_encoded = user_preprocessor.fit_transform(X_user)
             user_model = BayesianRidge()
             user_model.fit(X_user_encoded, y_user)
@@ -119,7 +113,7 @@ for user_id in all_user_ids:
         except Exception as e:
             print(f"Failed to train model for {user_id[:8]}: {e}")
 
-# --- FIX 1: Helper to get model coefficients for a given user ---
+# --- Helper: get model and coefs for a given user ---
 def get_coefs_for_user(user_id):
     if user_id in user_models:
         model = user_models[user_id]
@@ -127,25 +121,20 @@ def get_coefs_for_user(user_id):
     else:
         model = global_model
         preprocessor = global_preprocessor
-    feature_names = preprocessor.named_transformers_['cat'].get_feature_names_out(extended_features)
+    feature_names = preprocessor.named_transformers_['cat'].get_feature_names_out(features)
     return dict(zip(feature_names, model.coef_)), model, preprocessor
 
-# --- FIX 1: Generate prior weights for cold start songs using model.predict() ---
+# --- FIX 1: Generate prior weights for cold start songs ---
 def get_prior_weights(model, preprocessor):
-    """
-    For songs with no play history, generate a prior weight estimate
-    using the global model's coefficients directly rather than defaulting to zero.
-    """
-    prior_weights = {}
     coefs = dict(zip(
-        preprocessor.named_transformers_['cat'].get_feature_names_out(extended_features),
+        preprocessor.named_transformers_['cat'].get_feature_names_out(features),
         model.coef_
     ))
     total_abs = sum(abs(v) for v in coefs.values()) or 1.0
+    prior_weights = {}
     for key, value in coefs.items():
         if key in weight_mapping:
-            prior_weights[weight_mapping[key]] = (value / total_abs) * 0.1  # small prior, not zero
-    # Fill any missing weights with small positive prior
+            prior_weights[weight_mapping[key]] = (value / total_abs) * 0.1
     for mapped_col in weight_mapping.values():
         if mapped_col not in prior_weights:
             prior_weights[mapped_col] = 0.01
@@ -176,13 +165,9 @@ for _, song_row in songs_df.iterrows():
 
         for _, row in song_plays.iterrows():
             boost = get_weight_boost(row, now)
-            for ctx in extended_features:
+            for ctx in features:
                 if ctx == "day_of_week_category":
                     key_value = row[ctx]
-                elif ctx == "location_time":
-                    key_value = row["location_category"] + "_" + row["time_of_day_category"]
-                elif ctx == "location_day":
-                    key_value = row["location_category"] + "_" + row["day_of_week_category"]
                 else:
                     key_value = str(row[ctx]).lower().strip()
                 col_key = f"{ctx}_{key_value}"
@@ -196,7 +181,6 @@ for _, song_row in songs_df.iterrows():
             if key in weight_mapping:
                 update_payload[weight_mapping[key]] = value
 
-        # Fill any missing weights with zero
         for mapped_col in weight_mapping.values():
             if mapped_col not in update_payload:
                 update_payload[mapped_col] = 0.0
