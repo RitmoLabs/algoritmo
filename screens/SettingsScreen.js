@@ -1,6 +1,7 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Application from "expo-application";
+import Constants from "expo-constants";
 import * as IntentLauncher from "expo-intent-launcher";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Location from "expo-location";
@@ -20,6 +21,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Purchases from 'react-native-purchases';
 import PermissionEducationModal from "../components/PermissionEducationModal";
 import LocationService from "../services/LocationService";
 import { useInitialDataStore } from "../store/initialDataStore";
@@ -89,11 +91,19 @@ export default function SettingsScreen({ navigation }) {
 
   const handleManageSubscription = () => {
     if (Platform.OS === "ios") {
-      Linking.openURL("https://apps.apple.com/account/subscriptions");
+      Purchases.showManageSubscriptions();
+      // Linking.openURL("https://apps.apple.com/account/subscriptions");
     } else {
-      Linking.openURL(
-        "https://play.google.com/store/account/subscriptions"
-      );
+      const packageName =
+        Constants?.expoConfig?.android?.package ?? Application.applicationId;
+      const sku =
+        Constants?.expoConfig?.extra?.REVENUECAT_PRODUCT_ID;
+
+      const manageUrl = sku
+        ? `https://play.google.com/store/account/subscriptions?package=${packageName}&sku=${sku}`
+        : "https://play.google.com/store/account/subscriptions";
+
+      Linking.openURL(manageUrl);
     }
   };
 
