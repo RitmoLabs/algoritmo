@@ -21,7 +21,6 @@ import {
   View,
 } from "react-native";
 import PermissionEducationModal from "../components/PermissionEducationModal";
-import { showToast } from "../components/ToastConfig";
 import LocationService from "../services/LocationService";
 import { useInitialDataStore } from "../store/initialDataStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
@@ -38,26 +37,22 @@ export default function SettingsScreen({ navigation }) {
   } = useSettingsStore();
 
   const { clearPlaylists } = usePlaylistsStore();
-  const { initialUserSettings, initialIsPremium } = useInitialDataStore();
+  const { initialUserSettings } = useInitialDataStore();
 
   const [locationLoader, setLocationLoader] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [modalStep, setModalStep] = useState(1);
-  const [promoCode, setPromoCode] = useState("");
   const [zipCode, setZipCode] = useState(initialUserSettings?.zip_code ?? "");
   const [userSettings, setUserSettings] = useState(initialUserSettings ?? null);
   const [isLoading, setIsLoading] = useState(!initialUserSettings);
-  const [isPremium, setIsPremium] = useState(initialIsPremium ?? false);
 
   useEffect(() => {
     if (initialUserSettings) {
       setUserSettings(initialUserSettings);
       setZipCode(initialUserSettings.zip_code ?? "");
-      setIsPremium(initialIsPremium);
       setIsLoading(false);
     } else {
       loadUserSettings();
-      checkPremiumStatus();
     }
     checkCurrentPermissions();
   }, []);
@@ -92,25 +87,13 @@ export default function SettingsScreen({ navigation }) {
     }
   };
 
-  const checkPremiumStatus = async () => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const { data, error } = await supabase
-        .from("user_subscriptions")
-        .select("is_active, expires_at")
-        .eq("user_id", user.id)
-        .eq("is_active", true)
-        .gte("expires_at", new Date().toISOString())
-        .single();
-
-      setIsPremium(!!data);
-    } catch (error) {
-      console.error("Error checking premium status:", error);
-      setIsPremium(false);
+  const handleManageSubscription = () => {
+    if (Platform.OS === "ios") {
+      Linking.openURL("https://apps.apple.com/account/subscriptions");
+    } else {
+      Linking.openURL(
+        "https://play.google.com/store/account/subscriptions"
+      );
     }
   };
 
@@ -339,135 +322,6 @@ export default function SettingsScreen({ navigation }) {
     }
   };
 
-  const handlePromoRedeem = async () => {
-    const isConnected = true;
-    if (!isConnected) {
-      showToast("info", "Info", "No Internet Connection");
-
-      return;
-    }
-
-    const code = promoCode.trim().toUpperCase();
-
-    if (!code) {
-      Alert.alert("Invalid Code", "Please enter a promo code.");
-      return;
-    }
-
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        Alert.alert("Error", "Please log in to redeem promo codes.");
-        return;
-      }
-
-      setIsLoading(true);
-
-      const { data: promoData, error: promoError } = await supabase
-        .from("promo_codes")
-        .select("*")
-        .eq("code", code)
-        .eq("is_active", true)
-        .gte("expires_at", new Date().toISOString())
-        .single();
-
-      if (promoError || !promoData) {
-        Alert.alert(
-          "Invalid Code",
-          "This promo code is invalid or has expired."
-        );
-        return;
-      }
-
-      if (promoData.max_uses && promoData.times_used >= promoData.max_uses) {
-        Alert.alert(
-          "Code Expired",
-          "This promo code has reached its usage limit."
-        );
-        return;
-      }
-
-      const { data: existingRedemption } = await supabase
-        .from("promo_redemptions")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("promo_code", code)
-        .single();
-
-      if (existingRedemption) {
-        Alert.alert(
-          "Already Used",
-          "You have already redeemed this promo code."
-        );
-        return;
-      }
-
-      const { error: redemptionError } = await supabase
-        .from("promo_redemptions")
-        .insert({
-          user_id: user.id,
-          promo_code: code,
-          redeemed_at: new Date().toISOString(),
-        });
-
-      if (redemptionError) {
-        console.error("Redemption error:", redemptionError);
-      }
-
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + promoData.duration_days);
-
-      const { error: subscriptionError } = await supabase
-        .from("user_subscriptions")
-        .upsert({
-          user_id: user.id,
-          promo_code: code,
-          is_active: true,
-          expires_at: expiresAt.toISOString(),
-          created_at: new Date().toISOString(),
-        });
-
-      if (subscriptionError) {
-        const { error: insertError } = await supabase
-          .from("user_subscriptions")
-          .insert({
-            user_id: user.id,
-            promo_code: code,
-            is_active: true,
-            expires_at: expiresAt.toISOString(),
-            created_at: new Date().toISOString(),
-          });
-
-        if (insertError) {
-          throw new Error("Failed to activate premium");
-        }
-      }
-
-      await supabase
-        .from("promo_codes")
-        .update({
-          times_used: (promoData.times_used || 0) + 1,
-        })
-        .eq("code", code);
-
-      Alert.alert(
-        "🎉 Success!",
-        `Promo code applied! You now have premium access until ${expiresAt.toLocaleDateString()}.`,
-        [{ text: "OK" }]
-      );
-
-      setPromoCode("");
-      setIsPremium(true);
-    } catch (error) {
-      console.error("Promo redemption error:", error);
-      Alert.alert("Error", "Failed to redeem promo code. Please try again.");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const handleLogout = async () => {
     Alert.alert("Logout", "Are you sure you want to logout?", [
       { text: "Cancel", style: "cancel" },
@@ -490,7 +344,6 @@ export default function SettingsScreen({ navigation }) {
 
             // Reset local component state
             setUserSettings(null);
-            setIsPremium(false);
             setZipCode("");
 
             console.log("✅ Logout successful - store cleared");
@@ -554,12 +407,6 @@ export default function SettingsScreen({ navigation }) {
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.header}>
             <Text style={styles.title}>Settings</Text>
-
-            {isPremium && (
-              <View style={styles.premiumBadge}>
-                <Text style={styles.premiumBadgeText}>⭐ PREMIUM</Text>
-              </View>
-            )}
             <Pressable onPress={handleNavigateToHome}>
               <MaterialCommunityIcons name={"home"} size={25} color={"#fff"} />
             </Pressable>
@@ -680,50 +527,19 @@ export default function SettingsScreen({ navigation }) {
               <Text style={styles.arrow}>›</Text>
             </Pressable>
 
-            {/* Promo Code */}
-            {!isPremium && (
-              <View style={styles.promoContainer}>
-                <Text style={styles.promoLabel}>Promo Code</Text>
-                <Text style={styles.promoDescription}>
-                  Early users can enter a code to bypass subscription
-                </Text>
-                <View style={styles.promoInputContainer}>
-                  <TextInput
-                    placeholder="Enter promo code"
-                    placeholderTextColor="#888"
-                    value={promoCode}
-                    onChangeText={setPromoCode}
-                    style={styles.promoInput}
-                    autoCapitalize="characters"
-                  />
-                  <Pressable
-                    style={[
-                      styles.promoButton,
-                      (!promoCode || isLoading) && styles.promoButtonDisabled,
-                    ]}
-                    onPress={handlePromoRedeem}
-                    disabled={!promoCode || isLoading}
-                  >
-                    <Text style={styles.promoButtonText}>
-                      {isLoading ? "..." : "Redeem"}
-                    </Text>
-                  </Pressable>
-                </View>
-                <Text style={styles.promoExample}>
-                  Example: EARLYACCESS2024
+            {/* Manage Subscription */}
+            <Pressable
+              style={styles.manageSubButton}
+              onPress={handleManageSubscription}
+            >
+              <View style={styles.accountTextContainer}>
+                <Text style={styles.accountText}>Manage Subscription</Text>
+                <Text style={styles.accountStatus}>
+                  View or cancel your subscription in the {Platform.OS === "ios" ? "App Store" : "Play Store"}
                 </Text>
               </View>
-            )}
-
-            {/* Premium Status */}
-            {isPremium && (
-              <View style={styles.premiumContainer}>
-                <Text style={styles.premiumTitle}>⭐ Premium Active</Text>
-                <Text style={styles.premiumDescription}>
-                  You have full access to all RITMO features
-                </Text>
-              </View>
-            )}
+              <Text style={styles.arrow}>›</Text>
+            </Pressable>
           </View>
 
           {/* Danger Zone */}
@@ -776,17 +592,6 @@ const styles = StyleSheet.create({
     fontSize: 32,
     fontWeight: "bold",
     color: "white",
-  },
-  premiumBadge: {
-    backgroundColor: "#FFD700",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-  },
-  premiumBadgeText: {
-    color: "#000",
-    fontSize: 12,
-    fontWeight: "bold",
   },
   section: {
     marginBottom: 30,
@@ -890,77 +695,13 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: "bold",
   },
-  promoContainer: {
-    backgroundColor: "rgba(255,255,255,0.05)",
-    padding: 16,
-    borderRadius: 12,
-    marginTop: 16,
-  },
-  promoLabel: {
-    color: "white",
-    fontSize: 16,
-    fontWeight: "500",
-    marginBottom: 4,
-  },
-  promoDescription: {
-    color: "#CCCCCC",
-    fontSize: 14,
-    marginBottom: 12,
-  },
-  promoInputContainer: {
+  manageSubButton: {
     flexDirection: "row",
-    marginBottom: 8,
-  },
-  promoInput: {
-    flex: 1,
-    backgroundColor: "rgba(255,255,255,0.1)",
-    color: "white",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 8,
-    marginRight: 12,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
-    fontSize: 16,
-  },
-  promoButton: {
-    backgroundColor: "#007AFF",
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    justifyContent: "center",
-  },
-  promoButtonDisabled: {
-    backgroundColor: "#666666",
-    opacity: 0.6,
-  },
-  promoButtonText: {
-    color: "white",
-    fontWeight: "600",
-    fontSize: 14,
-  },
-  promoExample: {
-    color: "#888888",
-    fontSize: 12,
-    fontStyle: "italic",
-  },
-  premiumContainer: {
-    backgroundColor: "rgba(255,215,0,0.1)",
-    padding: 16,
-    borderRadius: 12,
-    marginTop: 16,
-    borderWidth: 1,
-    borderColor: "rgba(255,215,0,0.3)",
-  },
-  premiumTitle: {
-    color: "#FFD700",
-    fontSize: 16,
-    fontWeight: "600",
-    marginBottom: 4,
-  },
-  premiumDescription: {
-    color: "#CCCCCC",
-    fontSize: 14,
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(255,255,255,0.1)",
   },
   logoutButton: {
     backgroundColor: "rgba(255,77,77,0.2)",

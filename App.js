@@ -10,8 +10,10 @@ import 'react-native-url-polyfill/auto'
 import PermissionEducationModal from './components/PermissionEducationModal'
 import MainStack from './navigation/MainStack'
 import AuthScreen from './screens/AuthScreen'
+import PaywallScreen from './screens/PaywallScreen'
 import LocationService from './services/LocationService'
 import NotificationService from './services/NotificationService'
+import { initRevenueCat, checkPremiumEntitlement, addEntitlementListener } from './services/RevenueCatService'
 import { useInitialDataStore } from './store/initialDataStore'
 import { usePlaylistsStore } from './store/playlistsStore'
 import { useSettingsStore } from './store/settingsStore'
@@ -158,6 +160,8 @@ export default function App() {
   const [permissionStep, setPermissionStep] = useState(1)
   const [isCheckingSession, setIsCheckingSession] = useState(true)
   const [isInitialDataReady, setIsInitialDataReady] = useState(false)
+  const [isPremium, setIsPremium] = useState(false)
+  const [hasCheckedEntitlement, setHasCheckedEntitlement] = useState(false)
   const [hadNoUser, setHadNoUser] = useState(false) // true when we've shown Auth (no user); used to show Auth with Generating (not splash) when user signs in
 
   // Safety net so the splash/loading state doesn't hang indefinitely
@@ -270,6 +274,39 @@ export default function App() {
     }
   }, [user])
 
+  // Initialize RevenueCat after user is set and check entitlement
+  useEffect(() => {
+    if (!user) {
+      setIsPremium(false)
+      setHasCheckedEntitlement(false)
+      return
+    }
+
+    let listenerRemove = null
+
+    const setupRevenueCat = async () => {
+      try {
+        await initRevenueCat(user.id)
+        const entitled = await checkPremiumEntitlement()
+        setIsPremium(entitled)
+        setHasCheckedEntitlement(true)
+
+        listenerRemove = addEntitlementListener((entitled) => {
+          setIsPremium(entitled)
+        })
+      } catch (err) {
+        console.error('RevenueCat init failed:', err)
+        setIsPremium(false)
+        setHasCheckedEntitlement(true)
+      }
+    }
+    setupRevenueCat()
+
+    return () => {
+      if (listenerRemove?.remove) listenerRemove.remove()
+    }
+  }, [user])
+
   // When we're on Auth screen (no user, session checked), mark hadNoUser so that when user gets set (sign-in) we show Auth with Generating, not splash
   useEffect(() => {
     if (!isCheckingSession && !user) {
@@ -375,6 +412,21 @@ export default function App() {
           step={permissionStep}
         />
       </>
+    )
+  }
+
+  if (!hasCheckedEntitlement || !isInitialDataReady) {
+    return <SplashStyleLoading />
+  }
+
+  if (!isPremium) {
+    return (
+      <PaywallScreen
+        onPurchaseComplete={async () => {
+          const entitled = await checkPremiumEntitlement()
+          setIsPremium(entitled)
+        }}
+      />
     )
   }
 
