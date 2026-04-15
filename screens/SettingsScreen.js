@@ -21,7 +21,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import Purchases from 'react-native-purchases';
+import Purchases from "react-native-purchases";
 import PermissionEducationModal from "../components/PermissionEducationModal";
 import LocationService from "../services/LocationService";
 import { useInitialDataStore } from "../store/initialDataStore";
@@ -96,8 +96,7 @@ export default function SettingsScreen({ navigation }) {
     } else {
       const packageName =
         Constants?.expoConfig?.android?.package ?? Application.applicationId;
-      const sku =
-        Constants?.expoConfig?.extra?.REVENUECAT_PRODUCT_ID;
+      const sku = Constants?.expoConfig?.extra?.REVENUECAT_PRODUCT_ID;
 
       const manageUrl = sku
         ? `https://play.google.com/store/account/subscriptions?package=${packageName}&sku=${sku}`
@@ -136,7 +135,7 @@ export default function SettingsScreen({ navigation }) {
         "📍 Current permissions - Foreground:",
         foregroundStatus,
         "Background:",
-        backgroundStatus
+        backgroundStatus,
       );
 
       // Update local state based on actual permissions
@@ -151,7 +150,7 @@ export default function SettingsScreen({ navigation }) {
     try {
       if (modalStep === 1) {
         console.log(
-          "📍 Step 1: Closing modal first, then requesting foreground permission"
+          "📍 Step 1: Closing modal first, then requesting foreground permission",
         );
 
         // Close the modal FIRST and wait for it to fully animate out
@@ -166,7 +165,7 @@ export default function SettingsScreen({ navigation }) {
 
           if (foregroundGranted) {
             console.log(
-              "✅ Foreground permission granted, showing step 2 modal"
+              "✅ Foreground permission granted, showing step 2 modal",
             );
             // Show step 2 modal - system popup is now closed
             setModalStep(2);
@@ -182,7 +181,7 @@ export default function SettingsScreen({ navigation }) {
         }, 400); // Wait for modal animation
       } else {
         console.log(
-          "📍 Step 2: Closing modal first, then requesting background permission"
+          "📍 Step 2: Closing modal first, then requesting background permission",
         );
 
         // Close the modal FIRST and wait for it to fully animate out
@@ -215,7 +214,7 @@ export default function SettingsScreen({ navigation }) {
           // Store background permission status in AsyncStorage instead
           await AsyncStorage.setItem(
             "has_background_permission",
-            backgroundGranted ? "true" : "false"
+            backgroundGranted ? "true" : "false",
           );
 
           if (backgroundGranted) {
@@ -304,14 +303,14 @@ export default function SettingsScreen({ navigation }) {
               onPress: () => openAppSettings(),
             },
             { text: "Cancel", style: "cancel" },
-          ]
+          ],
         );
 
         if (!zipCode) {
           Alert.alert(
             "Weather Settings",
             "Please set a zipcode to continue using weather-based recommendations.",
-            [{ text: "OK" }]
+            [{ text: "OK" }],
           );
         }
       } catch (error) {
@@ -327,7 +326,7 @@ export default function SettingsScreen({ navigation }) {
 
       IntentLauncher.startActivityAsync(
         IntentLauncher.ActivityAction.APPLICATION_DETAILS_SETTINGS,
-        { data: `package:${pkg}` }
+        { data: `package:${pkg}` },
       );
     }
   };
@@ -386,12 +385,12 @@ export default function SettingsScreen({ navigation }) {
               console.error("Error during Spotify reconnect:", error);
               Alert.alert(
                 "Error",
-                "Failed to reconnect Spotify. Please try again."
+                "Failed to reconnect Spotify. Please try again.",
               );
             }
           },
         },
-      ]
+      ],
     );
   };
 
@@ -545,7 +544,8 @@ export default function SettingsScreen({ navigation }) {
               <View style={styles.accountTextContainer}>
                 <Text style={styles.accountText}>Manage Subscription</Text>
                 <Text style={styles.accountStatus}>
-                  View or cancel your subscription in the {Platform.OS === "ios" ? "App Store" : "Play Store"}
+                  View or cancel your subscription in the{" "}
+                  {Platform.OS === "ios" ? "App Store" : "Play Store"}
                 </Text>
               </View>
               <Text style={styles.arrow}>›</Text>

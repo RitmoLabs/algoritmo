@@ -1,5 +1,5 @@
-import React from 'react'
-import RevenueCatUI from 'react-native-purchases-ui'
+import React from "react";
+import RevenueCatUI from "react-native-purchases-ui";
 
 export default function PaywallScreen({ onPurchaseComplete }) {
   return (
@@ -7,5 +7,5 @@ export default function PaywallScreen({ onPurchaseComplete }) {
       onPurchaseCompleted={() => onPurchaseComplete()}
       onRestoreCompleted={() => onPurchaseComplete()}
     />
-  )
+  );
 }
