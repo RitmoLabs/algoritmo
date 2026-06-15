@@ -38,7 +38,7 @@ export default ({ config }) => ({
   },
   ios: {
     ...config.ios,
-    supportsTablet: true,
+    supportsTablet: false,
     buildNumber: "13",
     bundleIdentifier: 'com.testuser.ritmo',
     infoPlist: {
